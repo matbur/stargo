@@ -24,7 +24,7 @@ func TestStartupWiring(t *testing.T) {
 		t.Fatalf("ApplySchema() error = %v", err)
 	}
 
-	application := newApp(database, relay.New[struct{}](), stargo.WithTracer(nil))
+	application := newApp(database, relay.New[struct{}](relay.WithHistory(256)), stargo.WithTracer(nil))
 	t.Cleanup(func() { _ = application.Close() })
 
 	client := stargotest.NewClient(t, application, stargotest.WithoutRedirects())

@@ -177,7 +177,12 @@ func (p Page) Live(c *stargo.Ctx) error {
 	}
 
 	ctx := c.R.Context()
-	subscription, err := p.Relay.Subscribe(ctx, Prefix(chatRoom.ID))
+	cursor, _ := sse.LastEventID(c.R)
+	subscription, err := p.Relay.SubscribeFrom(ctx, Prefix(chatRoom.ID), cursor)
+	if errors.Is(err, relay.ErrHistoryEvicted) {
+		// The client's cursor is gone; render the current room and go live.
+		subscription, err = p.Relay.Subscribe(ctx, Prefix(chatRoom.ID))
+	}
 	if err != nil {
 		return err
 	}
@@ -203,7 +208,7 @@ func (p Page) Live(c *stargo.Ctx) error {
 	}
 
 	for {
-		_, _, err := subscription.Next(ctx)
+		event, err := subscription.NextEvent(ctx)
 		if err != nil {
 			if errors.Is(err, context.Canceled) || errors.Is(err, relay.ErrClosed) {
 				return nil
@@ -219,13 +224,13 @@ func (p Page) Live(c *stargo.Ctx) error {
 			return stream.Navigate(routes.Lobby.Href())
 		}
 
-		if err := p.patch(stream, *current, input.UserID); err != nil {
+		if err := p.patch(stream, *current, input.UserID, sse.WithEventID(event.ID())); err != nil {
 			return nil // disconnected
 		}
 	}
 }
 
-func (p Page) patch(stream *sse.Stream, chatRoom Room, currentUserID string) error {
+func (p Page) patch(stream *sse.Stream, chatRoom Room, currentUserID string, opts ...sse.Option) error {
 	messages, err := ListMessages(p.Database, chatRoom.ID, 0)
 	if err != nil {
 		return err
@@ -236,8 +241,10 @@ func (p Page) patch(stream *sse.Stream, chatRoom Room, currentUserID string) err
 	}
 	return stream.PatchElements(
 		LiveView(chatRoom, currentUserID, messages, users),
-		sse.WithSelector(LiveSelector),
-		sse.WithMode(sse.ModeOuter),
+		append([]sse.Option{
+			sse.WithSelector(LiveSelector),
+			sse.WithMode(sse.ModeOuter),
+		}, opts...)...,
 	)
 }
 

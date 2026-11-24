@@ -1,9 +1,9 @@
 # Stargo roadmap
 
-Status: sections 1–4 and 5.1–5.4 are implemented. Flash messages, a durable
-session store, relay replay/transports, and debug/filesystem helpers remain.
-The rest of section 5 lists optional work that stays out until a concrete
-example needs it.
+Status: sections 1–4, 5.1–5.4, and relay replay (5.5) are implemented.
+Cross-process relay transports, flash messages, a durable session store, and
+debug/filesystem helpers remain. The rest of section 5 lists optional work that
+stays out until a concrete example needs it.
 
 Reference: `stario/` (Python, local clone, not part of this repository).
 Compare against the current Go packages.
@@ -262,44 +262,45 @@ messages if an example needs them.
 
 ### 5.5 Replay and cross-process relay
 
+Status: replay implemented in `add-relay-replay`. Cross-process transports
+remain.
+
 Current state: `relay.Relay[T]` is a process-local pub/sub hub. It supports
 exact subjects, trailing prefix wildcards, and `*`. Each subscription keeps one
 pending value per subject and a bounded number of subjects, `Publish` never
-waits, and `Close`/`Next` follow the context. Nothing is persisted, nothing is
-replayed, and another process cannot publish into it. `sse.Options` already has
-`WithEventID`, but nothing consumes `Last-Event-ID` on reconnect.
+waits, and `Close`/`Next` follow the context. Every publish now gets a
+monotonic cursor, and `relay.WithHistory(n)` retains the newest events in
+memory. `SubscribeFrom` replays the retained events matching a pattern after a
+cursor before live delivery, and `sse.LastEventID` parses `Last-Event-ID` into
+that cursor. A cursor older than the retained window, or history disabled,
+returns `relay.ErrHistoryEvicted` so the handler can render the full state.
+Nothing is persisted and another process cannot publish into the relay.
 
-Gap: an SSE client that reconnects after a dropped connection misses every
-patch published while it was away, because the relay has no history. Two
-instances behind a load balancer cannot see each other's events, so a user on
-instance A does not see a message published on instance B.
+Gap: two instances behind a load balancer cannot see each other's events, so a
+user on instance A does not see a message published on instance B. Replay does
+not survive a restart, and a long outage can evict the cursor.
 
 Scope a change would cover:
 
-- Optional per-subject ring buffer with a cursor, and `SubscribeFrom` so a
-  reconnecting stream can replay from the last seen event.
-- `Last-Event-ID` handling in the SSE path: read the header, map it to a
-  cursor, replay the gap, then continue live, with a documented behaviour when
-  the cursor has already been evicted.
 - A transport interface for `Publish`/`Subscribe` with the in-memory
   implementation as the default, plus Redis Streams, NATS, or Postgres
   `LISTEN`/`NOTIFY` as optional adapters.
 - Delivery semantics per transport: at-most-once for in-memory, at-least-once
   for the durable adapters, and a note that patches must stay idempotent
   because replay can repeat a patch.
-- Idempotence guidance: full-fragment patches re-render current state, so a
-  repeated patch is safe; incremental patches would need deduplication.
 - Ordering guarantees within a subject, and what is not guaranteed across
   subjects.
+- A durable history so replay survives a restart, with a documented rule for a
+  cursor older than the stored window.
 
-Depends on: `sse.WithEventID` already exists. Durable replay needs a store
-choice, which is why the adapters are separate from the ring buffer.
+Depends on: `sse.WithEventID` and the cursor model from `add-relay-replay`.
+Durable replay needs a store choice, which is why the adapters are separate.
 
 Trigger: more than one app instance, or a client that must not miss patches
-after a reconnect. A single-process example does not need either.
+after a long reconnect. A single-process example does not need either.
 
-Suggested change: `add-relay-replay`, then `add-relay-transports` for the
-external adapters.
+Suggested change: `add-relay-replay` (done), then `add-relay-transports` for
+the external adapters.
 
 ### 5.6 Debug and filesystem helpers
 

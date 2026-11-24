@@ -37,7 +37,7 @@ func newTestApp(t *testing.T) testApp {
 		t.Fatalf("apply schema: %v", err)
 	}
 
-	hub := relay.New[struct{}]()
+	hub := relay.New[struct{}](relay.WithHistory(256))
 	app := stargo.New(stargo.WithTracer(nil))
 	lobby.Page{Database: database, Relay: hub}.Register(app)
 	t.Cleanup(func() { _ = app.Close() })

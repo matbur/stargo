@@ -125,8 +125,46 @@ Relay rules:
   so a slow browser sees the newest value rather than a backlog.
 - `relay.MaxSize(n)` bounds pending subjects and drops the oldest;
   `relay.Latest()` is `MaxSize(1)`. Drops are counted in `Dropped()`.
-- Delivery is process-local only: no durability, replay, or cross-process
-  fanout.
+- Every published value gets a cursor; `Publish` returns it.
+- Delivery is process-local only: no durability and no cross-process fanout.
+- With `relay.WithHistory(n)` the relay retains the newest `n` events, and
+  `relay.SubscribeFrom` replays the matching ones published after a cursor.
+
+### Resuming a stream
+
+A browser remembers the `id` of the last SSE event it saw and sends it back as
+`Last-Event-ID` when it reconnects. `sse.LastEventID` turns that header into a
+relay cursor:
+
+```go
+cursor, _ := sse.LastEventID(c.R)
+subscription, err := hub.SubscribeFrom(ctx, "room.7.*", cursor)
+if errors.Is(err, relay.ErrHistoryEvicted) {
+	// The gap is gone: render the current page and subscribe live.
+	subscription, err = hub.Subscribe(ctx, "room.7.*")
+}
+if err != nil {
+	return err
+}
+defer subscription.Close()
+
+for {
+	event, err := subscription.NextEvent(ctx)
+	if err != nil {
+		return err
+	}
+	stream.PatchElements(view(event.Value),
+		sse.WithSelector("#row"),
+		sse.WithEventID(event.ID()))
+}
+```
+
+Replay is at most once per subscription and in publication order; live values
+still coalesce per subject. History is bounded and in memory, so a restart or a
+cursor older than the retained window returns `ErrHistoryEvicted`; the handler
+then renders the full state instead of silently patching a truncated gap.
+Patches must stay idempotent, because a replayed value can be followed by a live
+value for the same subject.
 
 ## Route handles and links
 
@@ -793,6 +831,7 @@ and how to read the numbers.
 
 No registration, password reset, or user store; `session`, `auth`, and `csrf`
 cover server-side sessions, a login gate, and token checks for unsafe requests.
-No cross-process relay or replay. The relay and the tracer are process-local by
-design. SSE compression covers brotli and gzip; zstd stays out. Static assets
-are served from a fixed index; there is no bundler, minifier, or dev watcher.
+No cross-process relay and no durable replay; the relay's history is bounded and
+in memory. The relay and the tracer are process-local by design. SSE compression
+covers brotli and gzip; zstd stays out. Static assets are served from a fixed
+index; there is no bundler, minifier, or dev watcher.

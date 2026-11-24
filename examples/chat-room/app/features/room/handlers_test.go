@@ -26,7 +26,7 @@ func newHandlerApp(t *testing.T) handlerApp {
 	t.Helper()
 
 	database := testDB(t)
-	hub := relay.New[struct{}]()
+	hub := relay.New[struct{}](relay.WithHistory(256))
 	app := stargo.New(stargo.WithTracer(nil))
 	room.Page{Database: database, Relay: hub}.Register(app)
 	t.Cleanup(func() { _ = app.Close() })

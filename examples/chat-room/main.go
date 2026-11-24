@@ -33,7 +33,9 @@ func main() {
 		log.Fatal(err)
 	}
 
-	app := newApp(database, relay.New[struct{}]())
+	// Keep enough history for a reconnecting browser to catch up when it was
+	// away only briefly.
+	app := newApp(database, relay.New[struct{}](relay.WithHistory(256)))
 	defer func() { _ = app.Close() }()
 
 	if err := app.ListenAndServe(":8080"); err != nil {

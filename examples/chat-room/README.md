@@ -98,5 +98,11 @@ script restores the values from `sessionStorage` on later loads in that tab.
   and `.deleted`; message and typing traffic is ignored there.
 - The room live stream subscribes to `room.<id>.*`, registers presence after the
   subscription, and removes it from a deferred cleanup.
+- Both live streams resume from `Last-Event-ID` through `SubscribeFrom` and
+  stamp each patch with the relay cursor as its event id. A reconnect after a
+  short drop replays the missed events; a cursor older than the relay's
+  256-event history falls back to a live subscription plus a full render.
+- Replayed and live patches re-render the whole `#room-live` or `#lobby-live`
+  fragment, so applying the same patch twice is harmless.
 - Subscriptions use the relay's default bounded size, not `Latest()`, so a room
   creation and a presence change arriving together are both delivered.

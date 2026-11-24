@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -21,11 +22,17 @@ func signalURL(path, payload string) string {
 // openStream starts a live request with a deadline that bounds every read.
 func openStream(t *testing.T, app handlerApp, target string) *stargotest.Stream {
 	t.Helper()
+	return openStreamWith(t, app, target)
+}
+
+// openStreamWith starts a live request with extra request options.
+func openStreamWith(t *testing.T, app handlerApp, target string, opts ...stargotest.RequestOption) *stargotest.Stream {
+	t.Helper()
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	t.Cleanup(cancel)
 
-	stream := app.client.Open(app.client.Request(http.MethodGet, target).WithContext(ctx))
+	stream := app.client.Open(app.client.Request(http.MethodGet, target, opts...).WithContext(ctx))
 	t.Cleanup(func() { _ = stream.Close() })
 	return stream
 }
@@ -197,4 +204,47 @@ func TestLiveMissingIdentityNavigates(t *testing.T) {
 	if len(users) != 0 {
 		t.Fatalf("rejected stream registered presence: %+v", users)
 	}
+}
+
+func TestLiveResumesFromLastEventID(t *testing.T) {
+	t.Parallel()
+
+	app := newHandlerApp(t)
+	added := app.seedRoom(t)
+
+	seen := app.relay.Publish(room.MessageSubject(added.ID), struct{}{})
+	if err := room.AddMessage(app.database, room.Message{
+		ID: "m1", RoomID: added.ID, UserID: "u1", Username: "HappyFox",
+		Color: "#000", Text: "missed while away", Timestamp: time.Now().UnixMilli(),
+	}); err != nil {
+		t.Fatalf("AddMessage() error = %v", err)
+	}
+	missed := app.relay.Publish(room.MessageSubject(added.ID), struct{}{})
+
+	stream := openStreamWith(t, app, signalURL("/rooms/"+added.ID+"/live", identitySignals),
+		stargotest.WithHeader("Last-Event-ID", seenID(seen)))
+
+	for range 5 {
+		event, ok := stream.Next()
+		if !ok {
+			t.Fatal("stream ended before the replayed event")
+		}
+		if event.ID != seenID(missed) {
+			continue
+		}
+		patch, err := event.Patch()
+		if err != nil {
+			t.Fatalf("Patch() error = %v", err)
+		}
+		if !strings.Contains(patch.Elements, "missed while away") {
+			t.Fatalf("replayed patch = %+v", patch)
+		}
+		return
+	}
+	t.Fatalf("no replayed event with id %s", seenID(missed))
+}
+
+// seenID formats a cursor the way an SSE event id carries it.
+func seenID(cursor uint64) string {
+	return strconv.FormatUint(cursor, 10)
 }

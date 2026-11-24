@@ -7,4 +7,8 @@
 // A stream created with WithRequest compresses events with brotli or gzip
 // when the request accepts either. Ctx.Stream passes the request
 // automatically.
+//
+// Event ids can carry relay cursors: pass sse.WithEventID(event.ID()) for a
+// relay event, then read the browser's cursor on reconnect with LastEventID and
+// resume through relay.SubscribeFrom. The stream itself keeps no history.
 package sse

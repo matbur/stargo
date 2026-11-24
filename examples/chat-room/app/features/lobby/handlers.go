@@ -119,7 +119,12 @@ func (p Page) Live(c *stargo.Ctx) error {
 	}
 
 	ctx := c.R.Context()
-	subscription, err := p.Relay.Subscribe(ctx, "*")
+	cursor, _ := sse.LastEventID(c.R)
+	subscription, err := p.Relay.SubscribeFrom(ctx, "*", cursor)
+	if errors.Is(err, relay.ErrHistoryEvicted) {
+		// The client's cursor is gone; render the current lobby and go live.
+		subscription, err = p.Relay.Subscribe(ctx, "*")
+	}
 	if err != nil {
 		return err
 	}
@@ -130,23 +135,23 @@ func (p Page) Live(c *stargo.Ctx) error {
 	}
 
 	for {
-		subject, _, err := subscription.Next(ctx)
+		event, err := subscription.NextEvent(ctx)
 		if err != nil {
 			if errors.Is(err, context.Canceled) || errors.Is(err, relay.ErrClosed) {
 				return nil
 			}
 			return err
 		}
-		if !lobbySubject(subject) {
+		if !lobbySubject(event.Subject) {
 			continue
 		}
-		if err := p.patch(stream); err != nil {
+		if err := p.patch(stream, sse.WithEventID(event.ID())); err != nil {
 			return nil // disconnected
 		}
 	}
 }
 
-func (p Page) patch(stream *sse.Stream) error {
+func (p Page) patch(stream *sse.Stream, opts ...sse.Option) error {
 	rooms, err := room.ListRooms(p.Database)
 	if err != nil {
 		return err
@@ -157,8 +162,10 @@ func (p Page) patch(stream *sse.Stream) error {
 	}
 	return stream.PatchElements(
 		LiveView(rooms, onlineCounts),
-		sse.WithSelector(LiveSelector),
-		sse.WithMode(sse.ModeOuter),
+		append([]sse.Option{
+			sse.WithSelector(LiveSelector),
+			sse.WithMode(sse.ModeOuter),
+		}, opts...)...,
 	)
 }
 
