@@ -31,7 +31,7 @@ func page(title string, body ...g.Node) g.Node {
 	))
 }
 
-func loginPage(message string) g.Node {
+func loginPage(message string, token g.Node) g.Node {
 	children := []g.Node{
 		h.H1(g.Text("Sign in")),
 		h.P(g.Text("Demo account: demo / the AUTH_PASSWORD value.")),
@@ -43,6 +43,7 @@ func loginPage(message string) g.Node {
 		h.Form(
 			h.Method("post"),
 			h.Action("/login"),
+			token,
 			h.Label(
 				g.Text("Username"),
 				h.Input(h.Name("username"), h.Value(demoUsername), h.Required()),
@@ -57,13 +58,14 @@ func loginPage(message string) g.Node {
 	return page("Sign in", children...)
 }
 
-func homePage(user auth.User) g.Node {
+func homePage(user auth.User, token g.Node) g.Node {
 	return page("Signed in",
 		h.H1(g.Text("Welcome, "+user.Name)),
 		h.P(g.Text("This page is only reachable with a session that carries a user.")),
 		h.Form(
 			h.Method("post"),
 			h.Action("/logout"),
+			token,
 			h.Button(h.Type("submit"), g.Text("Log out")),
 		),
 	)

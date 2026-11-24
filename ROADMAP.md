@@ -1,9 +1,9 @@
 # Stargo roadmap
 
-Status: sections 1–4 and 5.1–5.4 are implemented. CSRF, flash messages, a
-durable session store, relay replay/transports, and debug/filesystem helpers
-remain. The rest of section 5 lists optional work that stays out until a
-concrete example needs it.
+Status: sections 1–4 and 5.1–5.4 are implemented. Flash messages, a durable
+session store, relay replay/transports, and debug/filesystem helpers remain.
+The rest of section 5 lists optional work that stays out until a concrete
+example needs it.
 
 Reference: `stario/` (Python, local clone, not part of this repository).
 Compare against the current Go packages.
@@ -213,9 +213,9 @@ Suggested change: `add-static-assets` (done).
 
 ### 5.4 Authentication and sessions
 
-Status: `session` is implemented in `add-sessions` and `auth` in
-`add-auth-middleware`. CSRF, flash messages, a durable store example, and a
-user store remain.
+Status: `session` is implemented in `add-sessions`, `auth` in
+`add-auth-middleware`, and `csrf` in `add-csrf-protection`. Flash messages, a
+durable store example, and a user store remain.
 
 Current state: `cookies` provides `Set`, `Delete`, `Read`, and `SignedCookie`
 with key rotation, prefix validation, and the standard attributes. `session`
@@ -226,9 +226,9 @@ and the `RequireUser` gate with a redirect or a custom unauthorized response.
 The chat-room example mints a display identity from query parameters and
 Datastar signals; that is not authentication.
 
-Gap: an application still has no CSRF token for mutating forms, no registration
-or user store, and no durable session store example. `RequireUser` and argon2id
-login already cover the request gate.
+Gap: an application still has no registration or user store and no durable
+session store example. `RequireUser`, argon2id login, and CSRF tokens already
+cover the request gate.
 
 Scope a change would cover:
 
@@ -243,9 +243,9 @@ Scope a change would cover:
 - Auth helpers: password hashing with argon2id, constant-time verification, a
   login handler, a logout handler, and `RequireUser` middleware with a
   configurable unauthorized response. (Done in `add-auth-middleware`.)
-- CSRF: double-submit token bound to the session, hidden input helper, and
-  validation middleware for unsafe methods, including the Datastar POST paths
-  the examples use. (Remaining.)
+- CSRF: session-bound token, hidden input helper, and validation middleware for
+  unsafe methods, including the Datastar header path. (Done in
+  `add-csrf-protection`.)
 - Flash messages on top of the session data map, if the examples need them.
   (Remaining.)
 - A durable SQLite session store example. (Remaining.)
@@ -256,9 +256,9 @@ foundation; authentication is a separate, thinner change on top.
 Trigger: a real account model, an admin area, or any multi-user example where
 the chat-room's minted identity is no longer acceptable.
 
-Suggested change: `add-sessions` and `add-auth-middleware` (both done), then
-`add-csrf-protection`, a durable session store, and flash messages if an
-example needs them.
+Suggested change: `add-sessions`, `add-auth-middleware`, and
+`add-csrf-protection` (all done), then a durable session store and flash
+messages if an example needs them.
 
 ### 5.5 Replay and cross-process relay
 

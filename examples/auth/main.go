@@ -9,6 +9,7 @@ import (
 
 	"github.com/matbur/stargo"
 	"github.com/matbur/stargo/auth"
+	"github.com/matbur/stargo/csrf"
 	"github.com/matbur/stargo/forms"
 	"github.com/matbur/stargo/route"
 	"github.com/matbur/stargo/session"
@@ -43,6 +44,7 @@ func newApp(password string, opts ...stargo.Option) (*stargo.App, error) {
 
 	app := stargo.New(opts...)
 	app.Use(manager.Middleware())
+	app.Use(csrf.Middleware())
 
 	require := auth.RequireUser(auth.RedirectTo("/login"))
 	app.Use(func(next http.Handler) http.Handler {
@@ -68,7 +70,11 @@ func (a application) showLogin(c *stargo.Ctx) error {
 	if _, ok := auth.UserFromRequest(c.R); ok {
 		return c.Redirect(http.StatusSeeOther, "/")
 	}
-	return c.HTML(loginPage(""))
+	token, err := csrf.Field(session.FromRequest(c.R))
+	if err != nil {
+		return err
+	}
+	return c.HTML(loginPage("", token))
 }
 
 func (a application) login(c *stargo.Ctx) error {
@@ -79,19 +85,27 @@ func (a application) login(c *stargo.Ctx) error {
 	defer form.Close()
 
 	if form.Get("username") != demoUsername {
-		return c.HTML(loginPage("Invalid username or password."))
+		return a.rejectLogin(c)
 	}
 	ok, err := auth.VerifyPassword(form.Get("password"), a.passwordHash)
 	if err != nil {
 		return err
 	}
 	if !ok {
-		return c.HTML(loginPage("Invalid username or password."))
+		return a.rejectLogin(c)
 	}
 	if err := auth.Login(session.FromRequest(c.R), auth.User{ID: demoUserID, Name: demoUsername}); err != nil {
 		return err
 	}
 	return c.Redirect(http.StatusSeeOther, "/")
+}
+
+func (a application) rejectLogin(c *stargo.Ctx) error {
+	token, err := csrf.Field(session.FromRequest(c.R))
+	if err != nil {
+		return err
+	}
+	return c.HTML(loginPage("Invalid username or password.", token))
 }
 
 func (a application) home(c *stargo.Ctx) error {
@@ -102,7 +116,11 @@ func (a application) home(c *stargo.Ctx) error {
 	if !ok {
 		return stargo.NewHTTPError(http.StatusUnauthorized, "")
 	}
-	return c.HTML(homePage(user))
+	token, err := csrf.Field(session.FromRequest(c.R))
+	if err != nil {
+		return err
+	}
+	return c.HTML(homePage(user, token))
 }
 
 func (a application) logout(c *stargo.Ctx) error {

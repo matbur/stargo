@@ -3,6 +3,7 @@ package main
 import (
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -11,6 +12,8 @@ import (
 )
 
 const testPassword = "stargo-demo"
+
+var tokenPattern = regexp.MustCompile(`name="csrf_token" value="([^"]+)"`)
 
 func newTestClient(t *testing.T, opts ...stargotest.Option) *stargotest.Client {
 	t.Helper()
@@ -22,10 +25,25 @@ func newTestClient(t *testing.T, opts ...stargotest.Option) *stargotest.Client {
 	return stargotest.NewClient(t, app, opts...)
 }
 
-func credentials(password string) url.Values {
+func tokenFrom(t *testing.T, body string) string {
+	t.Helper()
+	match := tokenPattern.FindStringSubmatch(body)
+	if match == nil {
+		t.Fatalf("no CSRF token in %q", body)
+	}
+	return match[1]
+}
+
+func loginToken(t *testing.T, client *stargotest.Client) string {
+	t.Helper()
+	return tokenFrom(t, client.Get("/login").AssertStatus(http.StatusOK).Text())
+}
+
+func credentials(password, token string) url.Values {
 	return url.Values{
-		"username": {demoUsername},
-		"password": {password},
+		"username":   {demoUsername},
+		"password":   {password},
+		"csrf_token": {token},
 	}
 }
 
@@ -39,26 +57,45 @@ func TestProtectedPageRedirectsToLogin(t *testing.T) {
 
 	client.Get("/login").
 		AssertStatus(http.StatusOK).
-		AssertContains("Sign in", `name="username"`, `name="password"`)
+		AssertContains("Sign in", `name="username"`, `name="password"`, `name="csrf_token"`)
 }
 
 func TestWrongPasswordStaysOnLogin(t *testing.T) {
 	t.Parallel()
 
 	client := newTestClient(t)
-	client.PostForm("/login", credentials("wrong")).
+	token := loginToken(t, client)
+	client.PostForm("/login", credentials("wrong", token)).
 		AssertStatus(http.StatusOK).
 		AssertContains("Invalid username or password.")
-	if _, ok := client.Cookie("session"); ok {
-		t.Fatal("failed login set a session cookie")
-	}
+}
+
+func TestUnsafeRequestWithoutTokenIsRejected(t *testing.T) {
+	t.Parallel()
+
+	client := newTestClient(t, stargotest.WithoutRedirects())
+	client.PostForm("/login", url.Values{
+		"username": {demoUsername},
+		"password": {testPassword},
+	}).AssertStatus(http.StatusForbidden)
+}
+
+func TestTokenFromAnotherSessionIsRejected(t *testing.T) {
+	t.Parallel()
+
+	client := newTestClient(t, stargotest.WithoutRedirects())
+	loginToken(t, client)
+
+	client.PostForm("/login", credentials(testPassword, "not-the-token")).
+		AssertStatus(http.StatusForbidden)
 }
 
 func TestLoginReusesSessionAndLogoutClearsIt(t *testing.T) {
 	t.Parallel()
 
 	client := newTestClient(t)
-	client.PostForm("/login", credentials(testPassword)).
+	token := loginToken(t, client)
+	client.PostForm("/login", credentials(testPassword, token)).
 		AssertStatus(http.StatusOK).
 		AssertContains("Welcome, demo", "Log out")
 
@@ -67,18 +104,21 @@ func TestLoginReusesSessionAndLogoutClearsIt(t *testing.T) {
 		t.Fatal("login did not set the session cookie")
 	}
 
+	home := client.Get("/").
+		AssertStatus(http.StatusOK).
+		AssertContains("Welcome, demo")
+	logoutToken := tokenFrom(t, home.Text())
+
+	client.Get("/missing").AssertStatus(http.StatusNotFound)
+
+	client.PostForm("/logout", nil).AssertStatus(http.StatusForbidden)
 	client.Get("/").
 		AssertStatus(http.StatusOK).
 		AssertContains("Welcome, demo")
 
-	client.Get("/missing").AssertStatus(http.StatusNotFound)
-
-	client.PostForm("/logout", nil).
+	client.PostForm("/logout", url.Values{"csrf_token": {logoutToken}}).
 		AssertStatus(http.StatusOK).
 		AssertContains("Sign in")
-	if _, ok := client.Cookie("session"); ok {
-		t.Fatal("logout kept the session cookie")
-	}
 	client.Get("/").
 		AssertStatus(http.StatusOK).
 		AssertContains("Sign in")
@@ -88,7 +128,8 @@ func TestLoginPageRedirectsWhenSignedIn(t *testing.T) {
 	t.Parallel()
 
 	client := newTestClient(t)
-	client.PostForm("/login", credentials(testPassword)).
+	token := loginToken(t, client)
+	client.PostForm("/login", credentials(testPassword, token)).
 		AssertStatus(http.StatusOK).
 		AssertContains("Welcome, demo")
 

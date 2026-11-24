@@ -492,10 +492,52 @@ custom handler. A missing, malformed, or id-less stored user counts as
 unauthenticated, so the gate fails closed.
 
 Argon2id is deliberately expensive (64 MiB per verification). Rate-limit a
-public login endpoint. There is no registration, password reset, user store, or
-CSRF token yet; `SameSite=Lax` is the current cross-site mitigation.
+public login endpoint. There is no registration, password reset, or user store
+yet. CSRF protection is covered next.
 [`examples/auth`](examples/auth/) shows the full login, protected page, and
 logout flow.
+
+## CSRF protection
+
+`csrf` binds an unguessable token to the session and rejects unsafe requests
+without it. Render the hidden field inside each form:
+
+```go
+field, err := csrf.Field(session.FromRequest(c.R))
+if err != nil {
+	return err
+}
+// add field to the form children
+```
+
+`csrf.Field` returns a gomponents node, so it goes in the form children like
+any other node. `csrf.Token` returns the raw value when the form field is not
+used.
+
+Register the middleware after the session middleware:
+
+```go
+app.Use(manager.Middleware())
+app.Use(csrf.Middleware())
+```
+
+`GET`, `HEAD`, `OPTIONS`, and `TRACE` pass through. `POST`, `PUT`, `PATCH`, and
+`DELETE` need the token in the `csrf_token` field or the `X-CSRF-Token` header.
+The header wins when both are present, which is how a Datastar request carries
+it:
+
+```go
+token, err := csrf.Token(session.FromRequest(c.R))
+ds.Post("/messages", ds.WithHeaders(map[string]string{"X-CSRF-Token": token}))
+```
+
+The comparison is constant time, and the middleware fails closed without a
+session. The default response is 403; `csrf.WithFailureHandler` replaces it.
+`csrf.WithMaxBytes` bounds the body the middleware reads. A validated form body
+stays readable by `forms.Read`, so the handler sees every field and upload.
+
+The token lives in the session and changes with a new session. `SameSite=Lax`
+stays the cookie default, but the token is the enforcement for unsafe methods.
 
 ## Testing
 
@@ -717,7 +759,7 @@ Four runnable examples build up the framework:
 | [`examples/hello-world`](examples/hello-world/) | One route, one handler, one page, no JavaScript |
 | [`examples/hello`](examples/hello/) | The live-page model with Datastar and a relay |
 | [`examples/chat-room`](examples/chat-room/) | Lobby, per-room pages, SQLite, identity, and live streams |
-| [`examples/auth`](examples/auth/) | Password login, a server-side session, a protected page, and logout |
+| [`examples/auth`](examples/auth/) | Password login, CSRF-protected forms, a server-side session, and a protected page |
 
 ```sh
 make run-hello-world   # http://localhost:8080
@@ -749,8 +791,8 @@ and how to read the numbers.
 
 ## Not included
 
-No CSRF protection, registration, password reset, or user store;
-`session` and `auth` cover server-side sessions and a login gate. No
-cross-process relay or replay. The relay and the tracer are process-local by
+No registration, password reset, or user store; `session`, `auth`, and `csrf`
+cover server-side sessions, a login gate, and token checks for unsafe requests.
+No cross-process relay or replay. The relay and the tracer are process-local by
 design. SSE compression covers brotli and gzip; zstd stays out. Static assets
 are served from a fixed index; there is no bundler, minifier, or dev watcher.
