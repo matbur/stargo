@@ -535,6 +535,35 @@ yet. CSRF protection is covered next.
 [`examples/auth`](examples/auth/) shows the full login, protected page, and
 logout flow.
 
+## Flash messages
+
+`flash` carries a one-shot notice across a redirect. Add it before redirecting,
+and read it on the page that renders it:
+
+```go
+s := session.FromRequest(c.R)
+if err := flash.Add(s, flash.KindSuccess, "Room saved."); err != nil {
+	return err
+}
+return c.Redirect(http.StatusSeeOther, "/rooms")
+
+// On the next page:
+for _, message := range flash.Read(session.FromRequest(c.R)) {
+	// render message.Kind and message.Text
+}
+```
+
+Reading drains the queue, so a reload does not repeat the notice. Messages keep
+insertion order and are bounded by `flash.MaxMessages`; the oldest is dropped
+when the limit is exceeded. Kinds are `KindInfo`, `KindSuccess`, `KindWarning`,
+and `KindError`, and an empty kind becomes `KindInfo`. The text is trimmed, and
+an empty text stores nothing. `Add` returns `flash.ErrNoSession` without a
+session.
+
+The queue is one JSON string in the session data map, so a durable store keeps
+it. Add before `session.Destroy`: a destroyed session cannot accept a flash,
+which is why a logout notice needs a fresh session or an inline message.
+
 ## CSRF protection
 
 `csrf` binds an unguessable token to the session and rejects unsafe requests

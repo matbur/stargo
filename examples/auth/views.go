@@ -5,6 +5,7 @@ import (
 	h "maragu.dev/gomponents/html"
 
 	"github.com/matbur/stargo/auth"
+	"github.com/matbur/stargo/flash"
 )
 
 func page(title string, body ...g.Node) g.Node {
@@ -25,15 +26,34 @@ func page(title string, body ...g.Node) g.Node {
 				label { display: grid; gap: 0.25rem; }
 				input, button { font: inherit; padding: 0.5rem; }
 				.error { color: #b00020; }
+				.flash-region { display: grid; gap: 0.5rem; }
+				.flash { margin: 0; padding: 0.5rem 0.75rem; border-radius: 0.25rem; }
+				.flash-success { background: #e6f4ea; color: #1e6b34; }
+				.flash-info { background: #e8f0fe; color: #1a3f8f; }
+				.flash-warning { background: #fef7e0; color: #7a5900; }
+				.flash-error { background: #fde8e8; color: #b00020; }
 			`)),
 		),
 		h.Body(body...),
 	))
 }
 
-func loginPage(message string, token g.Node) g.Node {
+// flashRegion renders pending notices above the page content.
+func flashRegion(messages []flash.Message) g.Node {
+	items := make([]g.Node, 0, len(messages))
+	for _, message := range messages {
+		items = append(items, h.P(
+			g.Attr("class", "flash flash-"+string(message.Kind)),
+			g.Text(message.Text),
+		))
+	}
+	return h.Div(g.Attr("class", "flash-region"), g.Group(items))
+}
+
+func loginPage(messages []flash.Message, message string, token g.Node) g.Node {
 	children := []g.Node{
 		h.H1(g.Text("Sign in")),
+		flashRegion(messages),
 		h.P(g.Text("Demo account: demo / the AUTH_PASSWORD value.")),
 	}
 	if message != "" {
@@ -58,9 +78,10 @@ func loginPage(message string, token g.Node) g.Node {
 	return page("Sign in", children...)
 }
 
-func homePage(user auth.User, token g.Node) g.Node {
+func homePage(user auth.User, messages []flash.Message, token g.Node) g.Node {
 	return page("Signed in",
 		h.H1(g.Text("Welcome, "+user.Name)),
+		flashRegion(messages),
 		h.P(g.Text("This page is only reachable with a session that carries a user.")),
 		h.Form(
 			h.Method("post"),

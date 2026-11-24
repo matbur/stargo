@@ -10,6 +10,7 @@ import (
 	"github.com/matbur/stargo"
 	"github.com/matbur/stargo/auth"
 	"github.com/matbur/stargo/csrf"
+	"github.com/matbur/stargo/flash"
 	"github.com/matbur/stargo/forms"
 	"github.com/matbur/stargo/route"
 	"github.com/matbur/stargo/session"
@@ -74,7 +75,7 @@ func (a application) showLogin(c *stargo.Ctx) error {
 	if err != nil {
 		return err
 	}
-	return c.HTML(loginPage("", token))
+	return c.HTML(loginPage(flash.Read(session.FromRequest(c.R)), "", token))
 }
 
 func (a application) login(c *stargo.Ctx) error {
@@ -94,7 +95,11 @@ func (a application) login(c *stargo.Ctx) error {
 	if !ok {
 		return a.rejectLogin(c)
 	}
-	if err := auth.Login(session.FromRequest(c.R), auth.User{ID: demoUserID, Name: demoUsername}); err != nil {
+	s := session.FromRequest(c.R)
+	if err := auth.Login(s, auth.User{ID: demoUserID, Name: demoUsername}); err != nil {
+		return err
+	}
+	if err := flash.Add(s, flash.KindSuccess, "Signed in as "+demoUsername+"."); err != nil {
 		return err
 	}
 	return c.Redirect(http.StatusSeeOther, "/")
@@ -105,7 +110,11 @@ func (a application) rejectLogin(c *stargo.Ctx) error {
 	if err != nil {
 		return err
 	}
-	return c.HTML(loginPage("Invalid username or password.", token))
+	return c.HTML(loginPage(
+		flash.Read(session.FromRequest(c.R)),
+		"Invalid username or password.",
+		token,
+	))
 }
 
 func (a application) home(c *stargo.Ctx) error {
@@ -120,7 +129,7 @@ func (a application) home(c *stargo.Ctx) error {
 	if err != nil {
 		return err
 	}
-	return c.HTML(homePage(user, token))
+	return c.HTML(homePage(user, flash.Read(session.FromRequest(c.R)), token))
 }
 
 func (a application) logout(c *stargo.Ctx) error {

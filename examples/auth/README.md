@@ -7,8 +7,14 @@ page, and logout. The demo account is `demo` with the password from
 The app registers the session middleware first, then `csrf.Middleware`, then
 `auth.RequireUser` with a redirect to `/login`. The login and logout forms carry
 a hidden field from `csrf.Field`. The login and logout handlers use `forms`,
-`auth`, `csrf`, and `session` directly; there is no user database or
+`auth`, `csrf`, `flash`, and `session` directly; there is no user database or
 registration.
+
+A successful login adds a `flash` success notice before redirecting to `/`, and
+the protected page reads and renders it once. Because reading drains the queue,
+a reload does not repeat the notice. Logout destroys the session, so it cannot
+carry a flash; a failed login re-renders the form with an inline error because
+no redirect happens.
 
 ## Run
 

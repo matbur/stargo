@@ -138,3 +138,17 @@ func TestLoginPageRedirectsWhenSignedIn(t *testing.T) {
 		t.Fatalf("signed-in login page = %q", response.Text())
 	}
 }
+
+func TestLoginFlashShownOnce(t *testing.T) {
+	t.Parallel()
+
+	client := newTestClient(t)
+	token := loginToken(t, client)
+	client.PostForm("/login", credentials(testPassword, token)).
+		AssertStatus(http.StatusOK).
+		AssertCount("Signed in as demo.", 1)
+
+	client.Get("/").
+		AssertStatus(http.StatusOK).
+		AssertNotContains("Signed in as demo.")
+}
