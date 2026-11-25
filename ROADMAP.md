@@ -1,8 +1,8 @@
 # Stargo roadmap
 
-Status: sections 1–4, 5.1–5.4, and relay replay (5.5) are implemented.
-Cross-process relay transports, a durable session store, and debug/filesystem
-helpers remain. The rest of section 5 lists optional work that
+Status: sections 1–4, 5.1–5.4, relay replay (5.5), and the debug inspector (5.6)
+are implemented. Cross-process relay transports, a durable session store, and
+the filesystem helpers remain. The rest of section 5 lists optional work that
 stays out until a concrete example needs it.
 
 Reference: `stario/` (Python, local clone, not part of this repository).
@@ -306,41 +306,48 @@ the external adapters.
 
 ### 5.6 Debug and filesystem helpers
 
-Current state: there is no debug inspector and no filesystem helper package.
-Stario has `debug.py` with a draggable warning-coloured overlay that shows
-runtime information, and `filesystem.py` with asset loading, modification-time
-reload, precompressed variants, and path safety. Stargo has none of that; the
-examples inline everything and rely on the browser and the trace file.
+Status: the debug inspector is implemented in `add-debug-inspector`; the
+filesystem helpers remain.
 
-Gap: local development has no quick view of the route table, the current
-request's span, or the live relay subjects. Applications that load templates or
-assets from disk have no shared helper for safe joins, reload-on-change, or
-precompressed sibling lookup.
+Current state: `debug` injects an opt-in overlay into complete HTML responses
+with the matched route, method, path, status, duration, trace and span ids, the
+route table from `App.Routes`, and the active relay patterns from
+`Relay.Subjects`. It is off by default, enabled by `STARGO_DEBUG` or an explicit
+option, and never touches streams or non-HTML responses. There is still no
+filesystem helper package. Stario has `filesystem.py` with asset loading,
+modification-time reload, precompressed variants, and path safety.
+
+Gap: applications that load templates or assets from disk have no shared helper
+for safe joins, reload-on-change, or precompressed sibling lookup. Local
+development now has the route table, the current request's trace, and the live
+relay subjects in the browser, so only file loading remains.
 
 Scope a change would cover:
 
 - A `debug` package with an HTML overlay component that works with the
   gomponents views the examples already use: route table, matched route,
-  request method and path, trace ID, span timings, and relay subjects.
+  request method and path, trace ID, span timings, and relay subjects. (Done in
+  `add-debug-inspector`.)
 - Enablement through an explicit option or environment variable, off by
-  default, with a build-time story so it cannot ship enabled.
+  default, with a build-time story so it cannot ship enabled. (Done.)
 - No new production dependency: the overlay is plain HTML, CSS, and a small
-  script.
+  script. (Done.)
 - A `filesystem` package with `Load(root, name)` doing a clean join plus a
   containment check, `ReloadOnChange` for development, and the shared
-  precompressed-file lookup used by 5.3.
+  precompressed-file lookup used by 5.3. (Remaining.)
 - Errors that distinguish "outside the root", "not found", and "not readable".
+  (Remaining.)
 
-Depends on: the debug inspector wants read access to the route table and the
-current span; the filesystem helpers overlap the path-safety and
-precompression rules from 5.3. Developer experience only, so it should not
-block any production feature.
+Depends on: the debug inspector reads the route table and the current span; the
+filesystem helpers overlap the path-safety and precompression rules from 5.3.
+Developer experience only, so it should not block any production feature.
 
 Trigger: development ergonomics once the framework has enough moving parts
 that the trace file is no longer enough, or the first example that loads files
-from disk.
+from disk. The first half of that trigger has appeared, which is why the debug
+inspector shipped.
 
-Suggested change: `add-debug-inspector`, then `add-filesystem-helpers`.
+Suggested change: `add-debug-inspector` (done), then `add-filesystem-helpers`.
 
 ### Why these stay out
 

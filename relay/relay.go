@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -116,6 +117,24 @@ func (r *Relay[T]) Cursor() uint64 {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	return r.seq
+}
+
+// Subjects returns the distinct subscription patterns that currently have at
+// least one active subscription, sorted. Published subjects without a
+// subscriber are not listed.
+func (r *Relay[T]) Subjects() []string {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	unique := make(map[string]struct{}, len(r.subs))
+	for sub := range r.subs {
+		unique[sub.pattern] = struct{}{}
+	}
+	subjects := make([]string, 0, len(unique))
+	for pattern := range unique {
+		subjects = append(subjects, pattern)
+	}
+	sort.Strings(subjects)
+	return subjects
 }
 
 // Subscribe registers a subscription for one pattern.

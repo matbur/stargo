@@ -39,6 +39,14 @@ func WithName(name string) Option {
 	}
 }
 
+// RouteInfo describes one registered route pattern.
+type RouteInfo struct {
+	// Method is the HTTP method, or empty when the route matches every method.
+	Method string
+	// Pattern is the path pattern, without the method prefix.
+	Pattern string
+}
+
 // App is an HTTP application: a mux, middleware, and a tracer.
 type App struct {
 	mux        *http.ServeMux
@@ -51,8 +59,9 @@ type App struct {
 	console    atomic.Pointer[console.Writer]
 	inflight   atomic.Int64
 
-	mu    sync.Mutex
-	chain http.Handler
+	mu     sync.Mutex
+	chain  http.Handler
+	routes []RouteInfo
 }
 
 // New returns an application with tracing configured from the environment.
@@ -80,12 +89,14 @@ func New(opts ...Option) *App {
 // both for dispatch and as the request span name.
 func (a *App) Handle(routeHandle route.Route, handler Handler) {
 	a.mux.Handle(routeHandle.Pattern(), a.wrap(routeHandle.Pattern(), handler))
+	a.addRoute(routeHandle.Method(), routeHandle.Path())
 }
 
 // HandleFunc registers a handler for a raw net/http pattern. Use Handle with a
 // route handle when the same path is also used to build links.
 func (a *App) HandleFunc(pattern string, handler Handler) {
 	a.mux.Handle(pattern, a.wrap(pattern, handler))
+	a.addRoute("", pattern)
 }
 
 // HandleHTTP registers a standard http.Handler for a raw net/http pattern.
@@ -96,6 +107,25 @@ func (a *App) HandleHTTP(pattern string, handler http.Handler) {
 		panic("stargo: handler is nil")
 	}
 	a.mux.Handle(pattern, a.wrapHTTP(pattern, handler))
+	a.addRoute("", pattern)
+}
+
+// Routes returns the registered route patterns in registration order.
+func (a *App) Routes() []RouteInfo {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if len(a.routes) == 0 {
+		return []RouteInfo{}
+	}
+	routes := make([]RouteInfo, len(a.routes))
+	copy(routes, a.routes)
+	return routes
+}
+
+func (a *App) addRoute(method, pattern string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.routes = append(a.routes, RouteInfo{Method: method, Pattern: pattern})
 }
 
 // Use appends middleware. The first registered middleware is the outermost.

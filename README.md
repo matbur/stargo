@@ -817,6 +817,32 @@ bounded queue, and dropped spans counted across all destinations (visible
 through `Tracer.DroppedSpans`). A full queue never blocks a request. `Close`
 drains every queue before closing the file or the HTTP client.
 
+## Debug inspector
+
+`debug` appends a development overlay to every complete HTML response: the
+matched route, method, path, status, duration, trace and span ids, the route
+table, and the relay patterns with active subscriptions.
+
+```go
+inspector := debug.New(
+	debug.WithRoutes(app.Routes),
+	debug.WithRelay(hub.Subjects),
+)
+app.Use(inspector.Middleware)
+```
+
+The inspector is off by default. Set `STARGO_DEBUG=1` for a local run, or pass
+`debug.Enabled(true)`; an explicit option wins over the environment. The
+`examples/hello` counter wires it this way, so `STARGO_DEBUG=1 make run` shows
+the overlay.
+
+Only `200` responses with `Content-Type: text/html` are buffered and rewritten.
+SSE streams, `HEAD`, redirects, JSON, partial content, and compressed responses
+pass through untouched. The overlay is a single inline fragment with a
+`data-ignore-morph` attribute, so Datastar patches keep it. Leave the middleware
+out of production handlers: it exposes internals and holds each HTML page in
+memory until the handler returns.
+
 ## Examples
 
 Four runnable examples build up the framework:

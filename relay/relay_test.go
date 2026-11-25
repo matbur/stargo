@@ -10,6 +10,78 @@ import (
 	"github.com/matbur/stargo/relay"
 )
 
+func TestSubjects(t *testing.T) {
+	t.Parallel()
+
+	hub := relay.New[string]()
+	if got := hub.Subjects(); got == nil || len(got) != 0 {
+		t.Fatalf("Subjects() = %#v, want empty non-nil", got)
+	}
+
+	ctx := context.Background()
+	message, err := hub.Subscribe(ctx, "room.7.message")
+	if err != nil {
+		t.Fatal(err)
+	}
+	prefix, err := hub.Subscribe(ctx, "room.7.*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	duplicate, err := hub.Subscribe(ctx, "room.7.*")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	want := []string{"room.7.*", "room.7.message"}
+	if got := hub.Subjects(); !equalStrings(got, want) {
+		t.Fatalf("Subjects() = %#v, want %#v", got, want)
+	}
+
+	duplicate.Close()
+	if got := hub.Subjects(); !equalStrings(got, want) {
+		t.Fatalf("after closing one duplicate Subjects() = %#v, want %#v", got, want)
+	}
+	prefix.Close()
+	if got, want := hub.Subjects(), []string{"room.7.message"}; !equalStrings(got, want) {
+		t.Fatalf("after closing the prefix Subjects() = %#v, want %#v", got, want)
+	}
+	message.Close()
+	if got := hub.Subjects(); len(got) != 0 {
+		t.Fatalf("after closing the last subscription Subjects() = %#v, want empty", got)
+	}
+}
+
+func TestSubjectsDoesNotDisturbPending(t *testing.T) {
+	t.Parallel()
+
+	hub := relay.New[string]()
+	ctx := context.Background()
+	sub, err := hub.Subscribe(ctx, "counter")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sub.Close()
+
+	hub.Publish("counter", "value")
+	hub.Subjects()
+
+	if _, value, err := sub.Next(ctx); err != nil || value != "value" {
+		t.Fatalf("Next() = %q, %v; want value, nil", value, err)
+	}
+}
+
+func equalStrings(got, want []string) bool {
+	if len(got) != len(want) {
+		return false
+	}
+	for i := range got {
+		if got[i] != want[i] {
+			return false
+		}
+	}
+	return true
+}
+
 func TestMultipleSubscribers(t *testing.T) {
 	t.Parallel()
 

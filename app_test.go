@@ -11,6 +11,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -71,6 +72,51 @@ func TestHandleFunc(t *testing.T) {
 	recorder := serve(app, http.MethodGet, "/hello/ana")
 	if got := recorder.Body.String(); got != "hi ana" {
 		t.Fatalf("body = %q", got)
+	}
+}
+
+func TestRoutes(t *testing.T) {
+	t.Parallel()
+
+	app := newApp(t)
+	app.Handle(route.Get("/"), func(c *stargo.Ctx) error { return c.NoContent() })
+	app.Handle(route.Post("/command"), func(c *stargo.Ctx) error { return c.NoContent() })
+
+	want := []stargo.RouteInfo{
+		{Method: "GET", Pattern: "/"},
+		{Method: "POST", Pattern: "/command"},
+	}
+	got := app.Routes()
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("Routes() = %#v, want %#v", got, want)
+	}
+
+	got[0].Pattern = "/changed"
+	if app.Routes()[0].Pattern != "/" {
+		t.Fatal("Routes() returned the application's own slice")
+	}
+
+	raw := newApp(t)
+	raw.HandleFunc("/raw", func(c *stargo.Ctx) error { return c.NoContent() })
+	raw.HandleHTTP("/static/", http.NotFoundHandler())
+	wantRaw := []stargo.RouteInfo{
+		{Method: "", Pattern: "/raw"},
+		{Method: "", Pattern: "/static/"},
+	}
+	if got := raw.Routes(); !reflect.DeepEqual(got, wantRaw) {
+		t.Fatalf("Routes() = %#v, want %#v", got, wantRaw)
+	}
+}
+
+func TestRoutesEmpty(t *testing.T) {
+	t.Parallel()
+
+	got := newApp(t).Routes()
+	if got == nil {
+		t.Fatal("Routes() = nil, want an empty slice")
+	}
+	if len(got) != 0 {
+		t.Fatalf("Routes() = %#v, want empty", got)
 	}
 }
 

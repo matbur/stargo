@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/matbur/stargo"
+	"github.com/matbur/stargo/debug"
 	"github.com/matbur/stargo/relay"
 	"github.com/matbur/stargo/route"
 	"github.com/matbur/stargo/signals"
@@ -35,6 +36,13 @@ func New(opts ...stargo.Option) *stargo.App {
 	})
 	app.Handle(Live, live(hub, &count))
 	app.Handle(Command, command(hub, &count))
+
+	// Start with STARGO_DEBUG=1 to show the overlay over each HTML response.
+	inspector := debug.New(
+		debug.WithRoutes(app.Routes),
+		debug.WithRelay(hub.Subjects),
+	)
+	app.Use(inspector.Middleware)
 	return app
 }
 
