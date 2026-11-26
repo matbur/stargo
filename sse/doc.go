@@ -4,8 +4,8 @@
 // encoded into one buffer, written once, and flushed, so the client receives
 // complete events as soon as they are produced.
 //
-// A stream created with WithRequest compresses events with brotli or gzip
-// when the request accepts either. Ctx.Stream passes the request
+// A stream created with WithRequest compresses events with brotli, zstd, or
+// gzip when the request accepts one. Ctx.Stream passes the request
 // automatically.
 //
 // Event ids can carry relay cursors: pass sse.WithEventID(event.ID()) for a

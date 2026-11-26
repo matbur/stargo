@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/andybalholm/brotli"
+	"github.com/klauspost/compress/zstd"
 	"github.com/matbur/stargo/sse"
 )
 
@@ -44,29 +45,53 @@ func decodeBrotli(t *testing.T, body []byte) string {
 	return string(decoded)
 }
 
+func decodeZstd(t *testing.T, body []byte) string {
+	t.Helper()
+	reader, err := zstd.NewReader(bytes.NewReader(body))
+	if err != nil {
+		t.Fatalf("zstd.NewReader() error = %v", err)
+	}
+	defer reader.Close()
+	decoded, err := io.ReadAll(reader)
+	if err != nil {
+		t.Fatalf("zstd decode error = %v", err)
+	}
+	return string(decoded)
+}
+
 func TestEncodingNegotiation(t *testing.T) {
 	t.Parallel()
 
 	cases := map[string]string{
-		"gzip":                 "gzip",
-		"GZIP":                 "gzip",
-		"x-gzip":               "gzip",
-		"br":                   "br",
-		"BR":                   "br",
-		"br, gzip":             "br",
-		"gzip, br":             "br",
-		"br;q=0.2, gzip;q=0.9": "gzip",
-		"br;q=0.9, gzip;q=0.2": "br",
-		"br;q=0, gzip":         "gzip",
-		"gzip;q=0":             "",
-		"br;q=0":               "",
-		"*":                    "br",
-		"*;q=0":                "",
-		"*;q=0, gzip":          "gzip",
-		"identity":             "",
-		"":                     "",
-		"gzip;q=bogus":         "",
-		"gzip, *;q=0.1":        "gzip",
+		"gzip":                             "gzip",
+		"GZIP":                             "gzip",
+		"x-gzip":                           "gzip",
+		"br":                               "br",
+		"BR":                               "br",
+		"zstd":                             "zstd",
+		"ZSTD":                             "zstd",
+		"br, gzip":                         "br",
+		"gzip, br":                         "br",
+		"zstd, gzip":                       "zstd",
+		"gzip, zstd":                       "zstd",
+		"br, zstd, gzip":                   "br",
+		"br;q=0.2, zstd;q=0.5, gzip;q=0.9": "gzip",
+		"br;q=0.2, gzip;q=0.9":             "gzip",
+		"br;q=0.9, gzip;q=0.2":             "br",
+		"br;q=0, zstd, gzip":               "zstd",
+		"br;q=0, gzip":                     "gzip",
+		"zstd;q=0, gzip":                   "gzip",
+		"gzip;q=0":                         "",
+		"br;q=0":                           "",
+		"zstd;q=0":                         "",
+		"*":                                "br",
+		"*;q=0":                            "",
+		"*;q=0, gzip":                      "gzip",
+		"zstd, *;q=0.1":                    "zstd",
+		"identity":                         "",
+		"":                                 "",
+		"gzip;q=bogus":                     "",
+		"gzip, *;q=0.1":                    "gzip",
 	}
 	for header, want := range cases {
 		recorder := httptest.NewRecorder()
@@ -149,6 +174,39 @@ func TestBrotliStreamHeadersAndBody(t *testing.T) {
 		t.Fatalf("body missing element patch: %q", body)
 	}
 	if !strings.Contains(body, `data: signals {"count":2}`) {
+		t.Fatalf("body missing signal patch: %q", body)
+	}
+}
+
+func TestZstdStreamHeadersAndBody(t *testing.T) {
+	t.Parallel()
+
+	recorder := httptest.NewRecorder()
+	stream := sse.New(recorder, sse.WithRequest(streamRequest("zstd")))
+	if err := stream.PatchElements("<div>first</div>"); err != nil {
+		t.Fatalf("PatchElements() error = %v", err)
+	}
+	if err := stream.PatchSignals(map[string]any{"count": 3}); err != nil {
+		t.Fatalf("PatchSignals() error = %v", err)
+	}
+	if err := stream.Close(); err != nil {
+		t.Fatalf("Close() error = %v", err)
+	}
+
+	if got := recorder.Header().Get("Content-Encoding"); got != "zstd" {
+		t.Fatalf("Content-Encoding = %q", got)
+	}
+	if got := recorder.Header().Get("Vary"); got != "Accept-Encoding" {
+		t.Fatalf("Vary = %q", got)
+	}
+	if got := recorder.Header().Get("Cache-Control"); got != "no-cache" {
+		t.Fatalf("Cache-Control = %q", got)
+	}
+	body := decodeZstd(t, recorder.Body.Bytes())
+	if !strings.Contains(body, "data: elements <div>first</div>") {
+		t.Fatalf("body missing element patch: %q", body)
+	}
+	if !strings.Contains(body, `data: signals {"count":3}`) {
 		t.Fatalf("body missing signal patch: %q", body)
 	}
 }

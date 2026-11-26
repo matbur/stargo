@@ -128,7 +128,7 @@ Suggested change: `add-opentelemetry-export`.
 ### 5.2 SSE compression and HTTP/2 tuning
 
 Status: implemented in `add-sse-compression` for gzip and the HTTP/2 preset,
-and in `add-brotli-compression` for brotli. zstd stays out.
+`add-brotli-compression` for brotli, and `add-zstd-compression` for zstd.
 
 Current state: `sse.Stream` writes each event to the `http.ResponseWriter` and
 flushes it. There is no compression layer, so every repeated HTML fragment goes
@@ -166,9 +166,9 @@ negotiation logic for precompressed files.
 Trigger: production streaming traffic, a mobile-heavy audience, or a reverse
 proxy that buffers streams. Examples on localhost do not need it.
 
-Suggested change: `add-sse-compression` and `add-brotli-compression` (both
-done; zstd is the remaining encoding), then `tune-http2-streaming` if the
-HTTP/2 part grows beyond a preset helper (the preset shipped with
+Suggested change: `add-sse-compression`, `add-brotli-compression`, and
+`add-zstd-compression` (all done), then `tune-http2-streaming` if the HTTP/2
+part grows beyond a preset helper (the preset shipped with
 `add-sse-compression`).
 
 ### 5.3 Static asset pipeline

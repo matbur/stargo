@@ -60,13 +60,13 @@ func (a testApp) do(t *testing.T, method, target, body string) *stargotest.Respo
 	return a.client.Do(a.client.Request(method, target, opts...))
 }
 
-func openStream(t *testing.T, app testApp, target string) *stargotest.Stream {
+func openStream(t *testing.T, app testApp, target string, opts ...stargotest.RequestOption) *stargotest.Stream {
 	t.Helper()
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	t.Cleanup(cancel)
 
-	stream := app.client.Open(app.client.Request(http.MethodGet, target).WithContext(ctx))
+	stream := app.client.Open(app.client.Request(http.MethodGet, target, opts...).WithContext(ctx))
 	t.Cleanup(func() { _ = stream.Close() })
 	return stream
 }
@@ -256,6 +256,22 @@ func TestLiveInitialPatch(t *testing.T) {
 		patch.Selector != "#lobby-live" ||
 		!strings.Contains(patch.Elements, "No rooms yet") {
 		t.Fatalf("first patch = %+v", patch)
+	}
+}
+
+func TestLiveNegotiatesZstd(t *testing.T) {
+	t.Parallel()
+
+	app := newTestApp(t)
+	stream := openStream(t, app, signalURL("/live",
+		`{"user_id":"abc12345","username":"HappyFox","color":"#000"}`),
+		stargotest.WithHeader("Accept-Encoding", "zstd"))
+
+	if got := stream.Header.Get("Content-Encoding"); got != "zstd" {
+		t.Fatalf("Content-Encoding = %q, want zstd", got)
+	}
+	if got := stream.Header.Get("Vary"); got != "Accept-Encoding" {
+		t.Fatalf("Vary = %q, want Accept-Encoding", got)
 	}
 }
 

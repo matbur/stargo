@@ -14,8 +14,9 @@ import (
 // call returns. The whole write path is serialized by a mutex, so several
 // goroutines may write without interleaving event bytes.
 //
-// A stream created with WithRequest compresses events with brotli or gzip
-// when the request accepts either. The compressor is flushed after every event.
+// A stream created with WithRequest compresses events with brotli, zstd, or
+// gzip when the request accepts one. The compressor is flushed after every
+// event.
 type Stream struct {
 	mu               sync.Mutex
 	w                http.ResponseWriter
@@ -125,7 +126,11 @@ func (s *Stream) prepareLocked() error {
 	header := s.w.Header()
 	if s.encoding != "" && header.Get("Content-Encoding") == "" &&
 		!hasDirective(header.Get("Cache-Control"), "no-transform") {
-		s.compressor = newCompressor(s.encoding, s.w)
+		compressor, err := newCompressor(s.encoding, s.w)
+		if err != nil {
+			return err
+		}
+		s.compressor = compressor
 		header.Set("Content-Encoding", s.encoding)
 		addVary(header)
 	}

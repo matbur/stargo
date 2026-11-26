@@ -102,7 +102,7 @@ After the stream is closed, further writes SHALL fail. A failed write SHALL mark
 - **THEN** the stream reports the disconnect and stops accepting writes
 
 ### Requirement: Stream compression
-The stream SHALL compress events with brotli or gzip when the request advertises an encoding through `Accept-Encoding`, honoring q-values, excluding an explicitly refused encoding, and preferring brotli when qualities tie.
+The stream SHALL compress events with brotli, zstd, or gzip when the request advertises an encoding through `Accept-Encoding`, honoring q-values, excluding an explicitly refused encoding, and preferring brotli when qualities tie, then zstd, then gzip.
 
 #### Scenario: Gzip accepted
 - **WHEN** a stream is created from a request with `Accept-Encoding: gzip`
@@ -112,12 +112,20 @@ The stream SHALL compress events with brotli or gzip when the request advertises
 - **WHEN** the request advertises `br`
 - **THEN** events are brotli-compressed and the response carries `Content-Encoding: br`
 
+#### Scenario: Zstd accepted
+- **WHEN** the request advertises `zstd`
+- **THEN** events are zstd-compressed and the response carries `Content-Encoding: zstd`
+
 #### Scenario: Server preference
-- **WHEN** the request advertises `gzip` and `br` with equal quality
+- **WHEN** the request advertises `br`, `zstd`, and `gzip` with equal quality
 - **THEN** the stream selects brotli
 
+#### Scenario: Zstd preferred over gzip
+- **WHEN** the request advertises `zstd` and `gzip` with equal quality and no brotli
+- **THEN** the stream selects zstd
+
 #### Scenario: Quality wins
-- **WHEN** the request advertises `br;q=0.2, gzip;q=0.9`
+- **WHEN** the request advertises `br;q=0.2, zstd;q=0.5, gzip;q=0.9`
 - **THEN** the stream selects gzip
 
 #### Scenario: Gzip refused
