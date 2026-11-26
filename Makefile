@@ -25,9 +25,9 @@ run-chat-room:
 	cd examples/chat-room && go run .
 
 run-auth:
-	go run ./examples/auth
+	cd examples/auth && go run .
 
 test-examples:
 	go test ./examples/hello-world
-	go test ./examples/auth
+	cd examples/auth && go vet ./... && go test -race ./... && go build -o /dev/null .
 	cd examples/chat-room && go vet ./... && go test -race ./... && go build ./...

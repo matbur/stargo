@@ -1,9 +1,8 @@
 # Stargo roadmap
 
-Status: sections 1–4, 5.1–5.4, relay replay (5.5), and the debug and filesystem
-helpers (5.6) are implemented. Cross-process relay transports and a durable
-session store remain. The rest of section 5 lists optional work that stays out
-until a concrete example needs it.
+Status: sections 1–4, 5.1–5.6, relay replay (5.5), and the durable session
+store (5.4) are implemented. Cross-process relay transports remain. The rest of
+section 5 lists optional work that stays out until a concrete example needs it.
 
 Reference: `stario/` (Python, local clone, not part of this repository).
 Compare against the current Go packages.
@@ -214,23 +213,24 @@ Suggested change: `add-static-assets` (done).
 ### 5.4 Authentication and sessions
 
 Status: `session` is implemented in `add-sessions`, `auth` in
-`add-auth-middleware`, `csrf` in `add-csrf-protection`, and `flash` in
-`add-flash-messages`. A durable store example and a user store remain.
+`add-auth-middleware`, `csrf` in `add-csrf-protection`, `flash` in
+`add-flash-messages`, and the durable SQL store in `add-sql-session-store`. A
+user store remains.
 
 Current state: `cookies` provides `Set`, `Delete`, `Read`, and `SignedCookie`
 with key rotation, prefix validation, and the standard attributes. `session`
-adds a cookie-backed id, a store contract, `MemoryStore`, sliding and absolute
-expiration, rotation, destruction, and loading middleware. `auth` adds argon2id
-password hashing, constant-time verification, session-backed `Login`/`Logout`,
-and the `RequireUser` gate with a redirect or a custom unauthorized response.
-`flash` adds a bounded, JSON-backed queue of typed notices that survives one
-redirect; the auth example shows a login confirmation once. The chat-room
-example mints a display identity from query parameters and Datastar signals;
-that is not authentication.
+adds a cookie-backed id, a store contract, `MemoryStore`, `SQLStore`, sliding
+and absolute expiration, rotation, destruction, and loading middleware. `auth`
+adds argon2id password hashing, constant-time verification, session-backed
+`Login`/`Logout`, and the `RequireUser` gate with a redirect or a custom
+unauthorized response. `flash` adds a bounded, JSON-backed queue of typed
+notices that survives one redirect; the auth example shows a login confirmation
+once. The chat-room example mints a display identity from query parameters and
+Datastar signals; that is not authentication.
 
-Gap: an application still has no registration or user store and no durable
-session store example. `RequireUser`, argon2id login, and CSRF tokens already
-cover the request gate.
+Gap: an application still has no registration or user store. `RequireUser`,
+argon2id login, CSRF tokens, and a durable session store already cover the
+request gate and session persistence.
 
 Scope a change would cover:
 
@@ -250,7 +250,7 @@ Scope a change would cover:
   `add-csrf-protection`.)
 - Flash messages on top of the session data map. (Done in
   `add-flash-messages`.)
-- A durable SQLite session store example. (Remaining.)
+- A durable SQLite session store example. (Done in `add-sql-session-store`.)
 
 Depends on: `cookies`, which is already implemented. Sessions are the
 foundation; authentication is a separate, thinner change on top.
@@ -259,8 +259,8 @@ Trigger: a real account model, an admin area, or any multi-user example where
 the chat-room's minted identity is no longer acceptable.
 
 Suggested change: `add-sessions`, `add-auth-middleware`,
-`add-csrf-protection`, and `add-flash-messages` (all done), then a durable
-session store if an example needs it.
+`add-csrf-protection`, and `add-flash-messages` (all done), then
+`add-sql-session-store` (done) when sessions must survive a restart.
 
 ### 5.5 Replay and cross-process relay
 

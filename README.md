@@ -534,6 +534,31 @@ be JSON-friendly for a durable store. `MemoryStore` expires records on access
 and exposes `Sweep`; call it periodically when many short-lived sessions
 accumulate.
 
+`SQLStore` keeps records in a SQL table through an existing `*sql.DB`:
+
+```go
+store, err := session.NewSQLStore(db) // db is *sql.DB
+if err != nil {
+	return err
+}
+if err := store.EnsureSchema(ctx); err != nil {
+	return err
+}
+manager, err := session.New(store)
+```
+
+The default table is `stargo_sessions`; `session.WithSQLTable` renames it.
+`session.WithSQLDialect(session.DialectPostgres)` switches `?` placeholders to
+`$1`, `$2`, and so on; SQLite is the default. `EnsureSchema` is idempotent, so
+call it on every startup. `Load` removes an expired row and `Sweep` removes
+them in bulk.
+
+Values are stored as JSON, so a loaded record holds decoded JSON values rather
+than the original Go types. A caller that needs a struct decodes it itself;
+`auth` already stores its user as a JSON string. [`examples/auth`](examples/auth/)
+runs on this store with SQLite, and `AUTH_DB` points it at a file so logins
+survive a restart.
+
 A store load failure answers 500 before the handler runs. Saves happen after
 the response, so `session.WithErrorHandler` receives a save error instead of
 changing the status.
@@ -901,19 +926,26 @@ Four runnable examples build up the framework:
 | [`examples/hello-world`](examples/hello-world/) | One route, one handler, one page, no JavaScript |
 | [`examples/hello`](examples/hello/) | The live-page model with Datastar and a relay |
 | [`examples/chat-room`](examples/chat-room/) | Lobby, per-room pages, SQLite, identity, and live streams |
-| [`examples/auth`](examples/auth/) | Password login, CSRF-protected forms, a server-side session, and a protected page |
+| [`examples/auth`](examples/auth/) | Password login, CSRF-protected forms, a SQLite-backed session, and a protected page |
 
 ```sh
 make run-hello-world   # http://localhost:8080
 make run              # the counter from examples/hello
 make run-chat-room    # the chat room, with its own module
-make run-auth         # the login example
+make run-auth         # the login example, with its own module
 ```
 
-`examples/chat-room` is a separate Go module so SQLite never becomes a
-dependency of the framework. Its README covers routes, persistence, and the
-pinned Datastar CDN requirement. `make test-examples` runs the hello-world
-tests, the auth tests, and the full chat-room gate.
+`examples/chat-room` and `examples/auth` are separate Go modules so SQLite
+never becomes a dependency of the framework. Their READMEs cover routes,
+persistence, and the pinned Datastar CDN requirement. `make test-examples` runs
+the hello-world tests and the full auth and chat-room gates.
+
+`examples/auth` keeps sessions in memory by default. Point `AUTH_DB` at a file
+to keep logins across restarts:
+
+```sh
+AUTH_DB=auth.db make run-auth
+```
 
 ## Development
 
@@ -924,8 +956,8 @@ go build ./...
 ```
 
 `make test`, `make vet`, `make race`, `make build`, and `make run` wrap the same
-commands. `make test-examples` runs the hello-world and auth tests and the full
-chat-room gate inside its module.
+commands. `make test-examples` runs the hello-world tests and the full auth and
+chat-room gates inside their modules.
 
 `make bench` runs the rendering microbenchmarks and the in-process HTTP/SSE
 benchmarks. See [`benchmarks/README.md`](benchmarks/README.md) for the case list

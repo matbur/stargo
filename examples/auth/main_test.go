@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/matbur/stargo"
+	"github.com/matbur/stargo/session"
 	stargotest "github.com/matbur/stargo/testing"
 )
 
@@ -17,7 +18,7 @@ var tokenPattern = regexp.MustCompile(`name="csrf_token" value="([^"]+)"`)
 
 func newTestClient(t *testing.T, opts ...stargotest.Option) *stargotest.Client {
 	t.Helper()
-	app, err := newApp(testPassword, stargo.WithTracer(nil))
+	app, err := newApp(testPassword, session.NewMemoryStore(), stargo.WithTracer(nil))
 	if err != nil {
 		t.Fatalf("newApp() error = %v", err)
 	}

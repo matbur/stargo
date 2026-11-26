@@ -1,8 +1,11 @@
-// Command auth demonstrates password login, a server-side session, and a
-// protected page.
+// Command auth demonstrates password login, a durable SQLite-backed session,
+// and a protected page.
 package main
 
 import (
+	"context"
+	"database/sql"
+	"fmt"
 	"log"
 	"net/http"
 	"os"
@@ -14,12 +17,15 @@ import (
 	"github.com/matbur/stargo/forms"
 	"github.com/matbur/stargo/route"
 	"github.com/matbur/stargo/session"
+
+	_ "modernc.org/sqlite"
 )
 
 const (
 	demoUserID       = "demo"
 	demoUsername     = "demo"
 	fallbackPassword = "stargo-demo"
+	defaultDBPath    = ":memory:"
 )
 
 var (
@@ -33,12 +39,12 @@ type application struct {
 	passwordHash string
 }
 
-func newApp(password string, opts ...stargo.Option) (*stargo.App, error) {
+func newApp(password string, store session.Store, opts ...stargo.Option) (*stargo.App, error) {
 	passwordHash, err := auth.HashPassword(password)
 	if err != nil {
 		return nil, err
 	}
-	manager, err := session.New(session.NewMemoryStore(), session.Insecure())
+	manager, err := session.New(store, session.Insecure())
 	if err != nil {
 		return nil, err
 	}
@@ -142,7 +148,22 @@ func main() {
 	if password == "" {
 		password = fallbackPassword
 	}
-	app, err := newApp(password)
+
+	database, err := openDatabase(dbPath())
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer func() { _ = database.Close() }()
+
+	store, err := session.NewSQLStore(database)
+	if err != nil {
+		log.Fatal(err)
+	}
+	if err := store.EnsureSchema(context.Background()); err != nil {
+		log.Fatal(err)
+	}
+
+	app, err := newApp(password, store)
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -151,4 +172,33 @@ func main() {
 	if err := app.ListenAndServe(":8080"); err != nil {
 		log.Fatal(err)
 	}
+}
+
+// dbPath returns the SQLite database path. The default is in memory, so a
+// restart starts clean; set AUTH_DB to a file to keep logins across restarts.
+func dbPath() string {
+	path := os.Getenv("AUTH_DB")
+	if path == "" {
+		return defaultDBPath
+	}
+	return path
+}
+
+// openDatabase opens SQLite and verifies the connection. An in-memory database
+// is limited to one connection because every SQLite connection gets its own
+// private in-memory database.
+func openDatabase(path string) (*sql.DB, error) {
+	database, err := sql.Open("sqlite", path)
+	if err != nil {
+		return nil, fmt.Errorf("open sqlite: %w", err)
+	}
+	if path == defaultDBPath {
+		database.SetMaxOpenConns(1)
+		database.SetMaxIdleConns(1)
+	}
+	if err := database.Ping(); err != nil {
+		_ = database.Close()
+		return nil, fmt.Errorf("ping sqlite: %w", err)
+	}
+	return database, nil
 }
