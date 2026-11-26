@@ -351,6 +351,55 @@ fallback. Generate siblings in the build; the handler never compresses at
 request time. A stale sibling is served under the hashed identity URL, so
 regenerate both together.
 
+## Filesystem helpers
+
+`filesystem` loads files from a root directory with the same containment rules
+as `assets`, plus change-aware reloading for development:
+
+```go
+css, err := filesystem.Load("public", "app.css")
+if err != nil {
+	return err
+}
+
+file, err := filesystem.Open("public", "report.csv") // caller closes
+if err != nil {
+	return err
+}
+defer file.Close()
+```
+
+Names are cleaned and joined under the root, and symlinks are resolved before a
+second containment check, so `../`, absolute names, and symlinks that point
+outside the root are rejected. Failures wrap one of three sentinels:
+`filesystem.ErrOutsideRoot`, `filesystem.ErrNotFound`, or
+`filesystem.ErrNotReadable`. Use `errors.Is` to distinguish them.
+
+`ReloadOnChange` caches a parsed value and reparses it only when the file's
+modification time or size changes. It is safe for concurrent use:
+
+```go
+var stylesheet = filesystem.ReloadOnChange("views", "app.css",
+	func(data []byte) (string, error) { return string(data), nil },
+)
+
+style, err := stylesheet.Load()
+```
+
+A read or parse failure is returned and retried on the next call instead of
+serving the previous value. There is no file watcher and no background
+goroutine; reloading happens on the next `Load`.
+
+The precompressed naming is shared with `assets`:
+`filesystem.VariantName("app.css", "br")` returns `app.css.br`,
+`filesystem.VariantEncoding("app.css.zst")` returns `zstd` and `app.css`, and
+`filesystem.Variants(root, "app.css")` lists the readable siblings in `br`,
+`zstd`, `gzip` order.
+
+`examples/hello` loads its stylesheet from the package's source directory, so
+editing `style.css` changes the page on the next request. A real application
+takes the root from configuration instead of `runtime.Caller`.
+
 ## Responses and errors
 
 `Ctx` provides `HTML`, `JSON`, `Text`, `NoContent`, `Redirect`, and `Stream`.

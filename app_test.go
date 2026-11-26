@@ -404,7 +404,7 @@ func TestRenderingIntegration(t *testing.T) {
 	t.Parallel()
 
 	application := newApp(t)
-	application.Handle(route.Get("/"), func(c *stargo.Ctx) error { return c.HTML(app.Page(0, "/live")) })
+	application.Handle(route.Get("/"), func(c *stargo.Ctx) error { return c.HTML(app.Page(0, "/live", "")) })
 
 	recorder := serve(application, http.MethodGet, "/")
 	if recorder.Code != 200 {

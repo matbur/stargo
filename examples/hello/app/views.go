@@ -17,11 +17,12 @@ const DatastarScript = "https://cdn.jsdelivr.net/gh/starfederation/datastar@main
 //
 // The body connects the live stream with data-init, and the button sends a
 // command. The live href is passed in so the example builds links from its
-// route handles.
-func Page(count int64, liveHref string) g.Node {
+// route handles. The stylesheet is loaded from disk by the caller.
+func Page(count int64, liveHref, stylesheet string) g.Node {
 	return h.Doctype(h.HTML(
 		h.Head(
 			h.TitleEl(g.Text("Stargo counter")),
+			h.StyleEl(g.Raw(stylesheet)),
 			h.Script(h.Type("module"), h.Src(DatastarScript)),
 		),
 		h.Body(

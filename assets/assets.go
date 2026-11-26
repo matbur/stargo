@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/matbur/stargo/filesystem"
 	"github.com/matbur/stargo/internal/encoding"
 )
 
@@ -113,7 +114,7 @@ func build(fsys fs.FS, opts ...Option) (*Handler, error) {
 			return nil
 		}
 
-		if encoding, base, ok := variantName(name); ok {
+		if encoding, base, ok := filesystem.VariantEncoding(name); ok {
 			if _, allowed := contentTypeOf(base); !allowed {
 				return nil
 			}
@@ -303,21 +304,6 @@ func hashedName(name string, sum [sha256.Size]byte) string {
 
 func quoteETag(value string) string {
 	return `"` + value + `"`
-}
-
-func variantName(name string) (encoding, base string, ok bool) {
-	for _, suffix := range []string{".br", ".zst", ".gz"} {
-		if strings.HasSuffix(name, suffix) {
-			return variantEncodings[suffix], strings.TrimSuffix(name, suffix), true
-		}
-	}
-	return "", "", false
-}
-
-var variantEncodings = map[string]string{
-	".br":  "br",
-	".zst": "zstd",
-	".gz":  "gzip",
 }
 
 func contentTypeOf(name string) (string, bool) {

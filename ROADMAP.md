@@ -1,9 +1,9 @@
 # Stargo roadmap
 
-Status: sections 1–4, 5.1–5.4, relay replay (5.5), and the debug inspector (5.6)
-are implemented. Cross-process relay transports, a durable session store, and
-the filesystem helpers remain. The rest of section 5 lists optional work that
-stays out until a concrete example needs it.
+Status: sections 1–4, 5.1–5.4, relay replay (5.5), and the debug and filesystem
+helpers (5.6) are implemented. Cross-process relay transports and a durable
+session store remain. The rest of section 5 lists optional work that stays out
+until a concrete example needs it.
 
 Reference: `stario/` (Python, local clone, not part of this repository).
 Compare against the current Go packages.
@@ -306,21 +306,23 @@ the external adapters.
 
 ### 5.6 Debug and filesystem helpers
 
-Status: the debug inspector is implemented in `add-debug-inspector`; the
-filesystem helpers remain.
+Status: the debug inspector is implemented in `add-debug-inspector` and the
+filesystem helpers in `add-filesystem-helpers`.
 
 Current state: `debug` injects an opt-in overlay into complete HTML responses
 with the matched route, method, path, status, duration, trace and span ids, the
 route table from `App.Routes`, and the active relay patterns from
 `Relay.Subjects`. It is off by default, enabled by `STARGO_DEBUG` or an explicit
-option, and never touches streams or non-HTML responses. There is still no
-filesystem helper package. Stario has `filesystem.py` with asset loading,
-modification-time reload, precompressed variants, and path safety.
+option, and never touches streams or non-HTML responses. `filesystem` loads
+files from a root with a clean join, a symlink-resolved containment check, and
+sentinel errors for outside-root, not-found, and not-readable failures. It also
+provides `ReloadOnChange`, a concurrency-safe cached loader that reparses when a
+file's modification time or size changes, and the precompressed variant naming
+that `assets` now shares.
 
-Gap: applications that load templates or assets from disk have no shared helper
-for safe joins, reload-on-change, or precompressed sibling lookup. Local
-development now has the route table, the current request's trace, and the live
-relay subjects in the browser, so only file loading remains.
+Gap: none for the listed scope. A file watcher, template engine integration, and
+reload of files compiled into the binary stay out; `ReloadOnChange` reloads on
+the next call and works for files read at runtime.
 
 Scope a change would cover:
 
@@ -334,9 +336,9 @@ Scope a change would cover:
   script. (Done.)
 - A `filesystem` package with `Load(root, name)` doing a clean join plus a
   containment check, `ReloadOnChange` for development, and the shared
-  precompressed-file lookup used by 5.3. (Remaining.)
+  precompressed-file lookup used by 5.3. (Done in `add-filesystem-helpers`.)
 - Errors that distinguish "outside the root", "not found", and "not readable".
-  (Remaining.)
+  (Done.)
 
 Depends on: the debug inspector reads the route table and the current span; the
 filesystem helpers overlap the path-safety and precompression rules from 5.3.
@@ -344,10 +346,11 @@ Developer experience only, so it should not block any production feature.
 
 Trigger: development ergonomics once the framework has enough moving parts
 that the trace file is no longer enough, or the first example that loads files
-from disk. The first half of that trigger has appeared, which is why the debug
-inspector shipped.
+from disk. Both have appeared, which is why the debug inspector and the
+filesystem helpers shipped.
 
-Suggested change: `add-debug-inspector` (done), then `add-filesystem-helpers`.
+Suggested change: `add-debug-inspector` and `add-filesystem-helpers` (both
+done).
 
 ### Why these stay out
 

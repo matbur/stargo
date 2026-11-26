@@ -4,11 +4,14 @@ package app
 import (
 	"context"
 	"errors"
+	"path/filepath"
+	"runtime"
 	"sync/atomic"
 	"time"
 
 	"github.com/matbur/stargo"
 	"github.com/matbur/stargo/debug"
+	"github.com/matbur/stargo/filesystem"
 	"github.com/matbur/stargo/relay"
 	"github.com/matbur/stargo/route"
 	"github.com/matbur/stargo/signals"
@@ -25,6 +28,21 @@ var (
 // Subject is the relay subject carrying counter values.
 const Subject = "counter"
 
+// stylesheet reloads style.css from this package's source directory, so a local
+// edit shows up on the next request without a rebuild. A real application takes
+// the root from configuration instead of the source location.
+var stylesheet = filesystem.ReloadOnChange(exampleDir(), "style.css", func(data []byte) (string, error) {
+	return string(data), nil
+})
+
+func exampleDir() string {
+	_, file, _, ok := runtime.Caller(0)
+	if !ok {
+		return "."
+	}
+	return filepath.Dir(file)
+}
+
 // New returns the example application.
 func New(opts ...stargo.Option) *stargo.App {
 	app := stargo.New(opts...)
@@ -32,7 +50,11 @@ func New(opts ...stargo.Option) *stargo.App {
 	var count atomic.Int64
 
 	app.Handle(Home, func(c *stargo.Ctx) error {
-		return c.HTML(Page(count.Load(), Live.Href()))
+		style, err := stylesheet.Load()
+		if err != nil {
+			return err
+		}
+		return c.HTML(Page(count.Load(), Live.Href(), style))
 	})
 	app.Handle(Live, live(hub, &count))
 	app.Handle(Command, command(hub, &count))

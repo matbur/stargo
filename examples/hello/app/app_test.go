@@ -22,7 +22,7 @@ func TestPageRendersAndLinksResolve(t *testing.T) {
 	response := stargotest.NewClient(t, application).
 		Get("/").
 		AssertStatus(http.StatusOK).
-		AssertContains(`id="counter"`, "data-init=")
+		AssertContains(`id="counter"`, "data-init=", "font-family: system-ui")
 
 	body := response.Text()
 	registered := []route.Route{app.Home, app.Live, app.Command}
