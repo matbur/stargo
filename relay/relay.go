@@ -3,12 +3,16 @@ package relay
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"sort"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
+	"time"
 )
 
 var (
@@ -21,14 +25,18 @@ var (
 	ErrHistoryEvicted = errors.New("relay: replay cursor evicted")
 )
 
-// Event is one published value with its cursor and subject.
+// Event is one published value with its cursor, subject, and origin.
 type Event[T any] struct {
 	// Cursor is the relay-wide publication sequence number, starting at 1.
+	// It is local to the relay that assigned it.
 	Cursor uint64
 	// Subject is the published subject.
 	Subject string
 	// Value is the published value.
 	Value T
+	// Origin identifies the relay that first published the value. A relay
+	// drops a received event whose origin equals its own.
+	Origin string
 }
 
 // ID returns the cursor as a decimal string, suitable for an SSE event id.
@@ -41,6 +49,7 @@ type RelayOption func(*relayConfig)
 
 type relayConfig struct {
 	history int
+	origin  string
 }
 
 // WithHistory retains the newest size published events for replay. A size of
@@ -53,7 +62,17 @@ func WithHistory(size int) RelayOption {
 	}
 }
 
-// Relay is a process-local pub/sub hub. The zero value is not usable; call New.
+// WithOrigin sets the origin stamped on events this relay publishes. A relay
+// with a transport and no origin generates a random one.
+func WithOrigin(origin string) RelayOption {
+	return func(c *relayConfig) {
+		c.origin = strings.TrimSpace(origin)
+	}
+}
+
+// Relay is a publish/subscribe hub. Without a transport it is process-local;
+// with one it forwards local publications and injects remote events. The zero
+// value is not usable; call New or NewWithTransport.
 type Relay[T any] struct {
 	mu   sync.RWMutex
 	subs map[*Subscription[T]]struct{}
@@ -62,19 +81,70 @@ type Relay[T any] struct {
 	ring  []Event[T]
 	head  int
 	count int
+
+	transport       Transport[T]
+	origin          string
+	out             chan Event[T]
+	transportCtx    context.Context
+	transportCancel context.CancelFunc
+	done            chan struct{}
+	closeOnce       sync.Once
+	closeErr        error
+	wg              sync.WaitGroup
+	droppedOut      atomic.Uint64
 }
 
-// New returns an empty relay.
+// New returns an empty process-local relay.
 func New[T any](opts ...RelayOption) *Relay[T] {
+	return newRelay[T](nil, opts)
+}
+
+// NewWithTransport returns a relay that forwards its publications through
+// transport and injects the events transport delivers.
+//
+// The transport is closed by Close. A relay with a transport and no
+// WithOrigin option generates a random origin, used to drop its own echoed
+// events.
+func NewWithTransport[T any](transport Transport[T], opts ...RelayOption) *Relay[T] {
+	if transport == nil {
+		panic("relay: nil transport")
+	}
+	return newRelay(transport, opts)
+}
+
+func newRelay[T any](transport Transport[T], opts []RelayOption) *Relay[T] {
 	config := relayConfig{}
 	for _, opt := range opts {
-		opt(&config)
+		if opt != nil {
+			opt(&config)
+		}
 	}
-	relay := &Relay[T]{subs: make(map[*Subscription[T]]struct{})}
+	relay := &Relay[T]{
+		subs:      make(map[*Subscription[T]]struct{}),
+		transport: transport,
+		origin:    config.origin,
+	}
 	if config.history > 0 {
 		relay.ring = make([]Event[T], config.history)
 	}
+	if transport != nil {
+		if relay.origin == "" {
+			relay.origin = newOrigin()
+		}
+		relay.out = make(chan Event[T], 256)
+		relay.done = make(chan struct{})
+		relay.transportCtx, relay.transportCancel = context.WithCancel(context.Background())
+		relay.wg.Add(2)
+		go relay.forward()
+		go relay.receive()
+	}
 	return relay
+}
+
+// Origin returns the origin stamped on events this relay publishes. It is
+// empty for a relay without a transport and without an explicit origin.
+func (r *Relay[T]) Origin() string {
+	return r.origin
 }
 
 // Publish sends value to every subscription matching subject and returns the
@@ -82,15 +152,28 @@ func New[T any](opts ...RelayOption) *Relay[T] {
 //
 // It never waits for a subscriber: each subscription keeps one pending value
 // per subject and a bounded number of subjects. Publishing to an invalid
-// subject is a programmer error and panics.
+// subject is a programmer error and panics. When the relay has a transport,
+// the event is also forwarded asynchronously; a full outbound queue drops the
+// event.
 func (r *Relay[T]) Publish(subject string, value T) uint64 {
-	if !validSubject(subject) {
+	return r.publish(subject, value, r.origin, true)
+}
+
+// PublishFrom publishes value to subject stamped with origin instead of the
+// relay's own origin. A transport uses it to relay another process's event
+// without claiming it locally. The origin is not filtered here.
+func (r *Relay[T]) PublishFrom(origin, subject string, value T) uint64 {
+	return r.publish(subject, value, origin, true)
+}
+
+func (r *Relay[T]) publish(subject string, value T, origin string, forward bool) uint64 {
+	if !ValidSubject(subject) {
 		panic("relay: invalid subject " + subject)
 	}
 
 	r.mu.Lock()
 	r.seq++
-	event := Event[T]{Cursor: r.seq, Subject: subject, Value: value}
+	event := Event[T]{Cursor: r.seq, Subject: subject, Value: value, Origin: origin}
 	if len(r.ring) > 0 {
 		r.ring[r.head] = event
 		r.head = (r.head + 1) % len(r.ring)
@@ -109,7 +192,85 @@ func (r *Relay[T]) Publish(subject string, value T) uint64 {
 	for _, sub := range subs {
 		sub.deliver(event)
 	}
+	if forward && r.transport != nil {
+		r.enqueue(event)
+	}
 	return event.Cursor
+}
+
+func (r *Relay[T]) enqueue(event Event[T]) {
+	select {
+	case r.out <- event:
+	case <-r.done:
+	default:
+		r.droppedOut.Add(1)
+	}
+}
+
+// Close stops forwarding, stops receiving, and closes the transport. It is
+// safe to call more than once. A relay without a transport ignores Close.
+func (r *Relay[T]) Close() error {
+	if r.transport == nil {
+		return nil
+	}
+	r.closeOnce.Do(func() {
+		close(r.done)
+		r.transportCancel()
+		r.closeErr = r.transport.Close()
+		r.wg.Wait()
+	})
+	return r.closeErr
+}
+
+func (r *Relay[T]) forward() {
+	defer r.wg.Done()
+	for {
+		select {
+		case <-r.done:
+			return
+		case event := <-r.out:
+			if err := r.transport.Publish(r.transportCtx, event); err != nil {
+				if r.transportCtx.Err() != nil {
+					return
+				}
+				r.droppedOut.Add(1)
+			}
+		}
+	}
+}
+
+func (r *Relay[T]) receive() {
+	defer r.wg.Done()
+	for {
+		err := r.transport.Receive(r.transportCtx, "*", func(event Event[T]) {
+			if event.Origin != "" && event.Origin == r.origin {
+				return
+			}
+			if !ValidSubject(event.Subject) {
+				return
+			}
+			r.publish(event.Subject, event.Value, event.Origin, false)
+		})
+		if r.transportCtx.Err() != nil {
+			return
+		}
+		if err == nil {
+			return
+		}
+		select {
+		case <-r.transportCtx.Done():
+			return
+		case <-time.After(200 * time.Millisecond):
+		}
+	}
+}
+
+func newOrigin() string {
+	var buffer [8]byte
+	if _, err := rand.Read(buffer[:]); err != nil {
+		return strconv.FormatInt(time.Now().UnixNano(), 36)
+	}
+	return hex.EncodeToString(buffer[:])
 }
 
 // Cursor returns the newest assigned cursor, or 0 before the first publish.
@@ -135,6 +296,14 @@ func (r *Relay[T]) Subjects() []string {
 	}
 	sort.Strings(subjects)
 	return subjects
+}
+
+// Subscriptions returns the number of active subscriptions, counting two
+// subscriptions with the same pattern separately.
+func (r *Relay[T]) Subscriptions() int {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return len(r.subs)
 }
 
 // Subscribe registers a subscription for one pattern.
@@ -170,7 +339,7 @@ func (r *Relay[T]) subscribeFrom(ctx context.Context, pattern string, cursor uin
 		default:
 		}
 	}
-	if !validPattern(pattern) {
+	if !ValidPattern(pattern) {
 		return nil, fmt.Errorf("relay: invalid pattern %q", pattern)
 	}
 
@@ -399,7 +568,9 @@ func match(pattern, subject string) bool {
 	return pattern == subject
 }
 
-func validSubject(subject string) bool {
+// ValidSubject reports whether subject is a plain dotted subject: non-empty,
+// without wildcards, and without a leading, trailing, or doubled dot.
+func ValidSubject(subject string) bool {
 	if subject == "" || strings.Contains(subject, "*") {
 		return false
 	}
@@ -409,12 +580,14 @@ func validSubject(subject string) bool {
 	return !strings.Contains(subject, "..")
 }
 
-func validPattern(pattern string) bool {
+// ValidPattern reports whether pattern is an exact subject, a trailing
+// wildcard `prefix.*`, or the global wildcard `*`.
+func ValidPattern(pattern string) bool {
 	if pattern == "*" {
 		return true
 	}
 	if strings.HasSuffix(pattern, ".*") {
-		return validSubject(pattern[:len(pattern)-2])
+		return ValidSubject(pattern[:len(pattern)-2])
 	}
-	return validSubject(pattern)
+	return ValidSubject(pattern)
 }

@@ -128,7 +128,8 @@ Relay rules:
 - `relay.MaxSize(n)` bounds pending subjects and drops the oldest;
   `relay.Latest()` is `MaxSize(1)`. Drops are counted in `Dropped()`.
 - Every published value gets a cursor; `Publish` returns it.
-- Delivery is process-local only: no durability and no cross-process fanout.
+- By default delivery is process-local: no durability and no cross-process
+  fanout. `relay.NewWithTransport` adds a transport, described below.
 - With `relay.WithHistory(n)` the relay retains the newest `n` events, and
   `relay.SubscribeFrom` replays the matching ones published after a cursor.
 
@@ -167,6 +168,54 @@ cursor older than the retained window returns `ErrHistoryEvicted`; the handler
 then renders the full state instead of silently patching a truncated gap.
 Patches must stay idempotent, because a replayed value can be followed by a live
 value for the same subject.
+
+## Cross-process relay
+
+`relay.Transport` carries events between processes. A relay built with
+`NewWithTransport` forwards its local publications through the transport and
+injects matching remote events into its own cursors, history, and subscriptions:
+
+```go
+node := relay.NewWithTransport[struct{}](
+	httptransport.NewClient[struct{}]("http://hub:8080/relay"),
+	relay.WithHistory(256),
+)
+defer node.Close()
+```
+
+The `relay/httptransport` package provides one transport: a hub handler plus a
+client. The hub mounts two method-scoped handlers so they coexist with the
+application's own routes:
+
+```go
+app.HandleHTTP("POST /relay/publish", httptransport.PublishHandler(hub))
+app.HandleHTTP("GET /relay/events", httptransport.EventsHandler(hub))
+```
+
+Transport rules:
+
+- Every event carries an origin. A relay with a transport generates one unless
+  `relay.WithOrigin` sets a stable value, and drops a received event with its
+  own origin, so a fan-out transport can echo without a second local delivery.
+- `PublishFrom(origin, subject, value)` stamps an explicit origin. The HTTP hub
+  uses it to preserve the publisher's origin while relaying.
+- A received event gets the receiving relay's next cursor and enters its
+  history, so `Last-Event-ID` stays consistent for the relay a browser talks to.
+  Cursors are not comparable across processes.
+- Ordering is preserved within a subject as delivered by the transport; nothing
+  is promised across subjects or processes.
+- The built-in transports deliver at most once. A publisher queues outbound
+  events and drops when the queue is full, and a disconnected node misses live
+  events until it reconnects. Consumers re-read state on the next event.
+- `relay.NewMemoryTransport` fans out inside one process for tests and for
+  connecting two relays without a network. It is not a cross-process transport.
+- `Close` stops forwarding and receiving and closes the transport. No new
+  framework dependency is involved; the HTTP transport uses the standard
+  library.
+
+The chat-room example runs in cluster mode with `CHAT_HUB=1` on the hub and
+`CHAT_HUB_URL=...` on each node against one SQLite file. See
+[`examples/chat-room/README.md`](examples/chat-room/README.md).
 
 ## Route handles and links
 
@@ -927,7 +976,7 @@ Four runnable examples build up the framework:
 |---|---|
 | [`examples/hello-world`](examples/hello-world/) | One route, one handler, one page, no JavaScript |
 | [`examples/hello`](examples/hello/) | The live-page model with Datastar and a relay |
-| [`examples/chat-room`](examples/chat-room/) | Lobby, per-room pages, SQLite, identity, and live streams |
+| [`examples/chat-room`](examples/chat-room/) | Lobby, per-room pages, SQLite, identity, live streams, and an HTTP relay hub for cluster mode |
 | [`examples/auth`](examples/auth/) | Password login, CSRF-protected forms, a SQLite-backed session, and a protected page |
 
 ```sh
@@ -969,7 +1018,8 @@ and how to read the numbers.
 
 No registration, password reset, or user store; `session`, `auth`, and `csrf`
 cover server-side sessions, a login gate, and token checks for unsafe requests.
-No cross-process relay and no durable replay; the relay's history is bounded and
-in memory. The relay and the tracer are process-local by design. SSE compression
+The relay ships an HTTP transport, so publishes can cross processes, but it
+still has no durable replay and no Redis, NATS, or Postgres adapter; history is
+bounded and in memory. The tracer is process-local by design. SSE compression
 covers brotli, zstd, and gzip. Static assets are served from a fixed index;
 there is no bundler, minifier, or dev watcher.

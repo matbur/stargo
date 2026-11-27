@@ -1,8 +1,9 @@
 # Stargo roadmap
 
-Status: sections 1–4, 5.1–5.6, relay replay (5.5), and the durable session
-store (5.4) are implemented. Cross-process relay transports remain. The rest of
-section 5 lists optional work that stays out until a concrete example needs it.
+Status: sections 1–4, 5.1–5.6, relay replay and cross-process transports (5.5),
+and the durable session store (5.4) are implemented. Optional Redis, NATS, or
+Postgres relay adapters and a user store remain. The rest of section 5 lists
+optional work that stays out until a concrete example needs it.
 
 Reference: `stario/` (Python, local clone, not part of this repository).
 Compare against the current Go packages.
@@ -264,34 +265,45 @@ Suggested change: `add-sessions`, `add-auth-middleware`,
 
 ### 5.5 Replay and cross-process relay
 
-Status: replay implemented in `add-relay-replay`. Cross-process transports
-remain.
+Status: replay implemented in `add-relay-replay`, transports in
+`add-relay-transports`. Optional Redis, NATS, and Postgres adapters and durable
+replay remain.
 
-Current state: `relay.Relay[T]` is a process-local pub/sub hub. It supports
-exact subjects, trailing prefix wildcards, and `*`. Each subscription keeps one
+Current state: `relay.Relay[T]` is a publish/subscribe hub. It supports exact
+subjects, trailing prefix wildcards, and `*`. Each subscription keeps one
 pending value per subject and a bounded number of subjects, `Publish` never
-waits, and `Close`/`Next` follow the context. Every publish now gets a
-monotonic cursor, and `relay.WithHistory(n)` retains the newest events in
-memory. `SubscribeFrom` replays the retained events matching a pattern after a
-cursor before live delivery, and `sse.LastEventID` parses `Last-Event-ID` into
-that cursor. A cursor older than the retained window, or history disabled,
-returns `relay.ErrHistoryEvicted` so the handler can render the full state.
-Nothing is persisted and another process cannot publish into the relay.
+waits, and `Close`/`Next` follow the context. Every publish gets a monotonic
+cursor, and `relay.WithHistory(n)` retains the newest events in memory.
+`SubscribeFrom` replays the retained events matching a pattern after a cursor
+before live delivery, and `sse.LastEventID` parses `Last-Event-ID` into that
+cursor. A cursor older than the retained window, or history disabled, returns
+`relay.ErrHistoryEvicted` so the handler can render the full state.
 
-Gap: two instances behind a load balancer cannot see each other's events, so a
-user on instance A does not see a message published on instance B. Replay does
-not survive a restart, and a long outage can evict the cursor.
+`relay.Transport[T]` now carries events between processes. A relay built with
+`NewWithTransport` forwards local publications through the transport and injects
+matching remote events into its own cursors, history, and subscriptions. Every
+event carries an origin, a relay drops its own echoed events, and
+`PublishFrom` relays another process's event without claiming it. `Close` stops
+both directions and closes the transport. `relay.MemoryTransport` fans out
+inside one process for tests, and `relay/httptransport` provides a dependency-free
+hub handler and client over JSON and SSE. The chat-room example runs as a hub
+plus nodes against one SQLite file.
+
+Gap: there is no durable relay history, so a node that is disconnected misses
+live events until it reconnects, and a restart loses the replay window. Only the
+HTTP adapter ships; Redis Streams, NATS, and Postgres `LISTEN`/`NOTIFY` remain
+optional adapters behind the same interface.
 
 Scope a change would cover:
 
 - A transport interface for `Publish`/`Subscribe` with the in-memory
   implementation as the default, plus Redis Streams, NATS, or Postgres
-  `LISTEN`/`NOTIFY` as optional adapters.
-- Delivery semantics per transport: at-most-once for in-memory, at-least-once
-  for the durable adapters, and a note that patches must stay idempotent
-  because replay can repeat a patch.
+  `LISTEN`/`NOTIFY` as optional adapters. (Interface and HTTP adapter done.)
+- Delivery semantics per transport: at-most-once for in-memory and HTTP,
+  at-least-once for the durable adapters, and a note that patches must stay
+  idempotent because replay can repeat a patch. (Done.)
 - Ordering guarantees within a subject, and what is not guaranteed across
-  subjects.
+  subjects. (Done.)
 - A durable history so replay survives a restart, with a documented rule for a
   cursor older than the stored window.
 
@@ -299,10 +311,13 @@ Depends on: `sse.WithEventID` and the cursor model from `add-relay-replay`.
 Durable replay needs a store choice, which is why the adapters are separate.
 
 Trigger: more than one app instance, or a client that must not miss patches
-after a long reconnect. A single-process example does not need either.
+after a long reconnect. A single-process example does not need either. The
+chat-room cluster mode covers the first trigger; the second still waits for a
+durable adapter.
 
-Suggested change: `add-relay-replay` (done), then `add-relay-transports` for
-the external adapters.
+Suggested change: `add-relay-replay` (done), `add-relay-transports` (done), then
+one change per external adapter such as `add-redis-relay-transport` when a
+deployment needs it.
 
 ### 5.6 Debug and filesystem helpers
 
@@ -354,12 +369,12 @@ done).
 
 ### Why these stay out
 
-Sessions, assets, and relay transports each pull in a store or a third-party
-adapter. Compression and HTTP/2 tuning only matter under real traffic. OTel
-export only matters when traces must leave the process. Building them earlier
-would freeze decisions the examples cannot yet validate. Revisit an entry when
-its trigger appears, and open one change per entry rather than one large
-"production readiness" change.
+Sessions, assets, and external relay adapters each pull in a store or a
+third-party dependency. Compression and HTTP/2 tuning only matter under real
+traffic. OTel export only matters when traces must leave the process. Building
+them earlier would freeze decisions the examples cannot yet validate. Revisit
+an entry when its trigger appears, and open one change per entry rather than one
+large "production readiness" change.
 
 ## Recommended order
 
@@ -367,4 +382,4 @@ its trigger appears, and open one change per entry rather than one large
 2. `add-cookie-helpers` — done
 3. `add-datastar-extra-attributes` — done
 4. `add-testing-client` — done
-5. Optional items as needed (5.1–5.4 done)
+5. Optional items as needed (5.1–5.6 done; external relay adapters and a user store remain)

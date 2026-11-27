@@ -1,4 +1,4 @@
-// Package relay is a process-local publish/subscribe for dotted subjects.
+// Package relay is a publish/subscribe for dotted subjects.
 //
 // Publication never blocks: each subscription keeps at most one pending value
 // per subject, so a slow subscriber sees the newest value instead of a backlog.
@@ -17,6 +17,36 @@
 //
 // Replay is at most once per subscription and in publication order; a replayed
 // value can be followed by a live value for the same subject, so consumers
-// should apply full-fragment patches idempotently. History is in memory only:
-// the relay still provides neither durability nor cross-process delivery.
+// should apply full-fragment patches idempotently. History is in memory only.
+//
+// # Transports
+//
+// By default a relay is process-local. NewWithTransport adds a Transport that
+// carries events to other processes: local publications are forwarded
+// asynchronously, and matching remote events are injected with a fresh local
+// cursor, recorded in history, and delivered to local subscriptions:
+//
+//	hub := relay.New[struct{}](relay.WithHistory(256))
+//	node := relay.NewWithTransport[struct{}](
+//		httptransport.NewClient[struct{}]("http://hub:8080/relay"),
+//		relay.WithHistory(256),
+//	)
+//	defer node.Close()
+//
+// Every published event carries an origin, generated for a relay with a
+// transport unless WithOrigin sets one. A relay drops a received event with its
+// own origin, so a fan-out transport can echo an event back without a second
+// local delivery. PublishFrom stamps an explicit origin for a process that
+// relays another process's event.
+//
+// Cursors stay relay-local: a remote event gets the receiving relay's next
+// cursor, so Last-Event-ID remains consistent for the relay a browser talks to.
+// Ordering is preserved within a subject as delivered by the transport and is
+// not promised across subjects or processes. The built-in transports deliver at
+// most once; a missed wake-up is recovered by re-reading state on the next event
+// or on reconnect.
+//
+// MemoryTransport fans out inside one process for tests and for connecting
+// relays without a network. The httptransport subpackage carries events between
+// processes over HTTP.
 package relay

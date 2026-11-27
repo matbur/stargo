@@ -93,6 +93,29 @@ Identity is per browser tab. The page embeds a fresh eight-character id,
 adjective-animal username, and color as Datastar signals, and a small init
 script restores the values from `sessionStorage` on later loads in that tab.
 
+## Cluster mode
+
+One process can act as the relay hub and any number of processes can share its
+event stream. Every process needs the same file-backed database, because a
+publish is only a wake-up that tells a handler to re-read state.
+
+```sh
+# hub
+CHAT_HUB=1 CHAT_ADDR=:8080 CHAT_DB_PATH=./chat.db go run .
+
+# node, in another terminal
+CHAT_HUB_URL=http://localhost:8080/relay CHAT_ADDR=:8081 CHAT_DB_PATH=./chat.db go run .
+```
+
+`CHAT_HUB=1` mounts `POST /relay/publish` and `GET /relay/events`.
+`CHAT_HUB_URL` builds the relay with an HTTP transport client, so a publish on
+one process wakes handlers on every process. The two variables are mutually
+exclusive.
+
+Delivery is live and at most once. A node that is disconnected misses events
+until it reconnects, and each process keeps its own in-memory replay history, so
+a browser reconnect resumes against the relay of the node it talks to.
+
 ## Notes
 
 - The lobby live stream subscribes to `*` and filters for `lobby.*`, `.presence`,
