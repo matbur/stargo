@@ -1,9 +1,16 @@
 # Stargo roadmap
 
 Status: sections 1–4, 5.1–5.6, relay replay and cross-process transports (5.5),
-and the durable session store (5.4) are implemented. Optional Redis, NATS, or
-Postgres relay adapters and a user store remain. The rest of section 5 lists
-optional work that stays out until a concrete example needs it.
+and the durable session store (5.4) are implemented. Three optional changes
+remain, each waiting for its trigger:
+
+- `add-user-store` — registration, password reset, and a user store (5.4).
+- `add-relay-durable-history` — relay history that survives a restart (5.5).
+- `add-redis-relay-transport` — at-least-once external adapter (also NATS or
+  Postgres variants) behind the existing transport interface (5.5).
+
+The rest of section 5 lists optional work that stays out until a concrete
+example needs it.
 
 Reference: `stario/` (Python, local clone, not part of this repository).
 Compare against the current Go packages.
@@ -252,22 +259,28 @@ Scope a change would cover:
 - Flash messages on top of the session data map. (Done in
   `add-flash-messages`.)
 - A durable SQLite session store example. (Done in `add-sql-session-store`.)
+- A user store: registration, credential storage, and password reset, built on
+  `auth` hashing and `session` persistence, with an email-verification seam only
+  if the first example needs it. Not started; see `add-user-store`.
 
 Depends on: `cookies`, which is already implemented. Sessions are the
 foundation; authentication is a separate, thinner change on top.
 
 Trigger: a real account model, an admin area, or any multi-user example where
-the chat-room's minted identity is no longer acceptable.
+the chat-room's minted identity is no longer acceptable. The user store adds a
+second trigger: accounts that must survive a restart or be created by users.
 
 Suggested change: `add-sessions`, `add-auth-middleware`,
 `add-csrf-protection`, and `add-flash-messages` (all done), then
-`add-sql-session-store` (done) when sessions must survive a restart.
+`add-sql-session-store` (done) when sessions must survive a restart, then
+`add-user-store` when accounts must outlive a restart or support registration.
 
 ### 5.5 Replay and cross-process relay
 
 Status: replay implemented in `add-relay-replay`, transports in
-`add-relay-transports`. Optional Redis, NATS, and Postgres adapters and durable
-replay remain.
+`add-relay-transports`. Durable history (`add-relay-durable-history`) and the
+optional Redis, NATS, and Postgres adapters (for example
+`add-redis-relay-transport`) remain.
 
 Current state: `relay.Relay[T]` is a publish/subscribe hub. It supports exact
 subjects, trailing prefix wildcards, and `*`. Each subscription keeps one
@@ -305,7 +318,12 @@ Scope a change would cover:
 - Ordering guarantees within a subject, and what is not guaranteed across
   subjects. (Done.)
 - A durable history so replay survives a restart, with a documented rule for a
-  cursor older than the stored window.
+  cursor older than the stored window. Not started; see
+  `add-relay-durable-history`.
+- One change per external adapter behind the transport interface: Redis
+  Streams (`add-redis-relay-transport`), NATS (`add-nats-relay-transport`), or
+  Postgres `LISTEN`/`NOTIFY` (`add-postgres-relay-transport`). Only the interface
+  and the HTTP adapter exist today.
 
 Depends on: `sse.WithEventID` and the cursor model from `add-relay-replay`.
 Durable replay needs a store choice, which is why the adapters are separate.
@@ -313,11 +331,12 @@ Durable replay needs a store choice, which is why the adapters are separate.
 Trigger: more than one app instance, or a client that must not miss patches
 after a long reconnect. A single-process example does not need either. The
 chat-room cluster mode covers the first trigger; the second still waits for a
-durable adapter.
+durable adapter or `add-relay-durable-history`.
 
-Suggested change: `add-relay-replay` (done), `add-relay-transports` (done), then
-one change per external adapter such as `add-redis-relay-transport` when a
-deployment needs it.
+Suggested change: `add-relay-replay` (done), `add-relay-transports` (done),
+then `add-relay-durable-history` when replay must survive a restart, then one
+change per external adapter such as `add-redis-relay-transport` when a
+deployment needs at-least-once delivery.
 
 ### 5.6 Debug and filesystem helpers
 
@@ -382,4 +401,9 @@ large "production readiness" change.
 2. `add-cookie-helpers` — done
 3. `add-datastar-extra-attributes` — done
 4. `add-testing-client` — done
-5. Optional items as needed (5.1–5.6 done; external relay adapters and a user store remain)
+5. Optional items as needed (5.1–5.6 done)
+6. `add-user-store` — registration, password reset, and an account store (5.4)
+7. `add-relay-durable-history` — replay that survives a restart (5.5)
+8. `add-redis-relay-transport`, `add-nats-relay-transport`,
+   `add-postgres-relay-transport` — external adapters behind the transport
+   interface, one per need (5.5)

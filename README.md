@@ -1020,6 +1020,7 @@ No registration, password reset, or user store; `session`, `auth`, and `csrf`
 cover server-side sessions, a login gate, and token checks for unsafe requests.
 The relay ships an HTTP transport, so publishes can cross processes, but it
 still has no durable replay and no Redis, NATS, or Postgres adapter; history is
-bounded and in memory. The tracer is process-local by design. SSE compression
-covers brotli, zstd, and gzip. Static assets are served from a fixed index;
+bounded and in memory. The tracer exports NDJSON locally and OTLP/HTTP to a
+collector; there is no OTLP/gRPC exporter. SSE compression covers brotli, zstd,
+and gzip. Static assets are served from a fixed index;
 there is no bundler, minifier, or dev watcher.
