@@ -16,9 +16,10 @@ const DatastarScript = "https://cdn.jsdelivr.net/gh/starfederation/datastar@main
 // Page is the initial HTML for the counter example.
 //
 // The body connects the live stream with data-init, and the button sends a
-// command. The live href is passed in so the example builds links from its
-// route handles. The stylesheet is loaded from disk by the caller.
-func Page(count int64, liveHref, stylesheet string) g.Node {
+// command. The live and progress hrefs are passed in so the example builds
+// links from its route handles. The stylesheet is loaded from disk by the
+// caller.
+func Page(count int64, liveHref, progressHref, stylesheet string) g.Node {
 	return h.Doctype(h.HTML(
 		h.Head(
 			h.TitleEl(g.Text("Stargo counter")),
@@ -35,6 +36,9 @@ func Page(count int64, liveHref, stylesheet string) g.Node {
 			),
 			h.P(
 				h.A(h.Href(liveHref), g.Text("Open the live stream directly")),
+			),
+			h.P(
+				h.A(h.Href(progressHref), g.Text("Open the progressive response")),
 			),
 		),
 	))

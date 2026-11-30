@@ -31,12 +31,14 @@ type Ctx struct {
 
 	app *App
 
-	mu       sync.Mutex
-	started  bool
-	complete bool
-	streamed bool
-	status   int
-	stream   *sse.Stream
+	mu         sync.Mutex
+	started    bool
+	complete   bool
+	streamed   bool
+	aborted    bool
+	clientGone bool
+	status     int
+	stream     *sse.Stream
 
 	bodyMu   sync.Mutex
 	bodyRead bool
@@ -83,7 +85,7 @@ func (c *Ctx) Redirect(status int, location string) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.started || c.complete {
-		return errResponseStarted
+		return ErrResponseStarted
 	}
 	c.started = true
 	c.complete = true
@@ -99,7 +101,7 @@ func (c *Ctx) Stream() (*sse.Stream, error) {
 	c.mu.Lock()
 	if c.started || c.complete {
 		c.mu.Unlock()
-		return nil, errResponseStarted
+		return nil, ErrResponseStarted
 	}
 	c.started = true
 	c.streamed = true
@@ -132,7 +134,7 @@ func (c *Ctx) respond(status int, contentType string, body []byte) error {
 	c.mu.Lock()
 	if c.started || c.complete {
 		c.mu.Unlock()
-		return errResponseStarted
+		return ErrResponseStarted
 	}
 	c.started = true
 	c.complete = true
@@ -165,6 +167,8 @@ func (c *Ctx) finish() {
 	stream := c.stream
 	started := c.started
 	status := c.status
+	aborted := c.aborted
+	clientGone := c.clientGone
 	c.mu.Unlock()
 
 	if stream != nil {
@@ -176,6 +180,16 @@ func (c *Ctx) finish() {
 			c.Span.Attr("request.client_left", true)
 		}
 		_ = stream.Close()
+	}
+
+	if clientGone {
+		c.Span.Attr("request.client_left", true)
+	}
+	if aborted {
+		c.Span.Attr("http.aborted", true)
+		if started {
+			panic(http.ErrAbortHandler)
+		}
 	}
 
 	if !started {

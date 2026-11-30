@@ -1,9 +1,9 @@
 # Stargo roadmap
 
 Status: sections 1–4, 5.1–5.6, relay replay and cross-process transports (5.5),
-the durable session store (5.4), whole-response compression (6.1), and the
-request policy (6.3) are implemented. Three optional changes remain, each
-waiting for its trigger:
+the durable session store (5.4), whole-response compression (6.1), streaming
+responses (6.2), and the request policy (6.3) are implemented. Three optional
+changes remain, each waiting for its trigger:
 
 - `add-user-store` — registration, password reset, and a user store (5.4).
 - `add-relay-durable-history` — relay history that survives a restart (5.5).
@@ -463,37 +463,42 @@ Suggested change: `add-response-compression` (done).
 
 ### 6.2 Streaming response writer (P0)
 
-Status: not implemented. `Ctx.HTML` renders a gomponents tree into a buffer and
-writes one body. Slow or large pages cannot start earlier, and handlers cannot
-stream partial HTML outside SSE.
+Status: implemented in `add-streaming-responses`. `Ctx.StreamWriter` returns a
+writer with `Header`, `WriteHeader`, `Write`, `Flush`, `Close`, `Abort`, and
+`State`, so a handler controls the response progressively. States are idle,
+started, complete, aborted, and client gone. `Flush` goes through
+`http.ResponseController`, so whole-response compression compresses and flushes
+each chunk; an early flush below the minimum size stays identity. `Abort` after
+headers closes the connection without a terminal chunk, and `Ctx.finish` aborts
+a started response whose handler ignored the abort. `HEAD`, a known
+`Content-Length`, and chunked framing follow `net/http` behavior.
+
+Before this change: `Ctx.HTML` rendered a gomponents tree into a buffer and
+wrote one body. Slow or large pages could not start earlier, and handlers could
+not stream partial HTML outside SSE.
 
 Reference: `stario/http/writer.py`. Stario exposes `write_headers`, `write`,
 `drain`, `end`, `abort`, and `started`/`completed`/`closing` state, so a handler
 controls the response progressively.
 
-Gap: stargo has whole-body helpers and an SSE stream, but no general chunked
-response API, no flush-after-chunk contract, and no explicit abort that keeps a
-started response from being framed as complete.
+Scope covered:
 
-Scope a change would cover:
+- A writer value on `Ctx` with header, status, write, flush, close, and abort
+  methods that keep the framework response-state checks.
+- Observable states: idle, started, complete, aborted, and client gone.
+- Rules for a second write after completion, an error after headers, a failed
+  flush, and a client-gone sticky error.
+- `HEAD` behavior, `Content-Length` when known, and chunked framing when unknown.
+- Interface with 6.1 so a streamed response compresses and flushes per chunk.
+- Tests for time to first byte, ordering, no interleaving, a client-gone write,
+  and an abort after a partial body.
 
-- A writer value on `Ctx` with `WriteHeader`, `Write`, `Flush`, and `Close`, or
-  equivalent methods that keep the framework response-state checks.
-- Observable states: not started, started, complete, aborted, and client gone.
-- Rules for a second write after completion, an error after headers, and a
-  failed flush.
-- `HEAD` behavior, `Content-Length` when known, and coercion when unknown.
-- Interface with 6.1 so a streamed response can compress and flush per chunk.
-- Tests for time to first byte, ordering, no interleaving, a slow reader, and
-  an abort after a partial body.
-
-Depends on: 6.1 if compressed streaming must ship in the same change; otherwise
-nothing beyond `Ctx`.
+Depends on: 6.1 for compressed streaming. Done.
 
 Trigger: progressive SSR, a page that renders above-the-fold before a slow
 query, or large file-like responses generated in the handler.
 
-Suggested change: `add-streaming-responses`.
+Suggested change: `add-streaming-responses` (done).
 
 ### 6.3 Request body helpers and request policy (P0)
 
@@ -961,7 +966,8 @@ The parity work above adds missing surface. It must not regress these.
 
 1. `add-response-compression` — done; shared by 6.2 and 6.11.
 2. `add-request-policy` — done; one bound for every body reader, closes 6.3.
-3. `add-streaming-responses` — enables progressive HTML and compressed chunks.
+3. `add-streaming-responses` — done; enables progressive HTML and compressed
+   chunks.
 4. `add-scoped-middleware`, `add-custom-error-handlers` — route-level control.
 5. `add-host-routing`, `add-named-route-values` — when tenants or subdomains
    appear.

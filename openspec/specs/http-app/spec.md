@@ -59,7 +59,7 @@ A panic inside a handler SHALL NOT terminate the process. The framework SHALL re
 - **THEN** the connection is aborted and the span is marked as failed
 
 ### Requirement: Response helpers
-The request context SHALL provide helpers to send HTML, JSON, text, an empty response, a redirect, and a Server-Sent Events stream.
+The request context SHALL provide helpers to send HTML, JSON, text, an empty response, a redirect, a Server-Sent Events stream, and a progressive response writer.
 
 #### Scenario: HTML response
 - **WHEN** a handler sends HTML
@@ -76,6 +76,10 @@ The request context SHALL provide helpers to send HTML, JSON, text, an empty res
 #### Scenario: Second response attempt
 - **WHEN** a handler attempts to send a second complete response on the same request
 - **THEN** the framework returns an error instead of writing again
+
+#### Scenario: Streaming response
+- **WHEN** a handler writes and flushes body chunks through the streaming writer
+- **THEN** the client receives each chunk as it is flushed and the response completes when the handler returns
 
 ### Requirement: Route handles
 Routes SHALL be declarable once as immutable values carrying a method, a path template, and a combined pattern. Registering a route handle SHALL dispatch on that pattern and SHALL use it as the request span name.

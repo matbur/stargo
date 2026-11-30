@@ -1,10 +1,12 @@
 package app_test
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"regexp"
 	"strings"
 	"testing"
@@ -30,7 +32,7 @@ func TestPageRendersAndLinksResolve(t *testing.T) {
 		AssertContains(`id="counter"`, "data-init=", "font-family: system-ui")
 
 	body := response.Text()
-	registered := []route.Route{app.Home, app.Live, app.Command}
+	registered := []route.Route{app.Home, app.Live, app.Progress, app.Command}
 	resolves := func(href string) bool {
 		for _, handle := range registered {
 			if href == handle.Href() {
@@ -72,6 +74,47 @@ func TestPageCompressesForBrotliClient(t *testing.T) {
 	}
 	if !strings.Contains(string(decoded), `id="counter"`) {
 		t.Fatalf("decoded page does not contain the counter: %q", decoded)
+	}
+}
+
+func TestProgressStreamsChunks(t *testing.T) {
+	t.Parallel()
+
+	application := app.New(stargo.WithTracer(nil))
+	t.Cleanup(func() { _ = application.Close() })
+
+	server := httptest.NewServer(application)
+	t.Cleanup(server.Close)
+
+	response, err := http.Get(server.URL + app.Progress.Href())
+	if err != nil {
+		t.Fatalf("GET progress error = %v", err)
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d, want 200", response.StatusCode)
+	}
+
+	reader := bufio.NewReader(response.Body)
+	start := time.Now()
+	first, err := reader.ReadString('\n')
+	firstElapsed := time.Since(start)
+	if err != nil {
+		t.Fatalf("read first chunk error = %v", err)
+	}
+	if first != "starting\n" {
+		t.Fatalf("first chunk = %q, want starting", first)
+	}
+	rest, err := io.ReadAll(reader)
+	if err != nil {
+		t.Fatalf("read rest error = %v", err)
+	}
+	totalElapsed := time.Since(start)
+	if !strings.Contains(string(rest), "ready\n") {
+		t.Fatalf("rest = %q, want the final chunk", rest)
+	}
+	if totalElapsed-firstElapsed < 100*time.Millisecond {
+		t.Fatalf("all chunks arrived within %v; the response was buffered", totalElapsed)
 	}
 }
 

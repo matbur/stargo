@@ -61,7 +61,7 @@ func BenchmarkHTML(b *testing.B) {
 		}
 	})
 	b.Run("example_page", func(b *testing.B) {
-		benchmarkValue(b, app.Page(42, app.Live.Href(), ""))
+		benchmarkValue(b, app.Page(42, app.Live.Href(), app.Progress.Href(), ""))
 	})
 }
 

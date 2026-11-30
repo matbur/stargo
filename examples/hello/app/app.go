@@ -4,6 +4,7 @@ package app
 import (
 	"context"
 	"errors"
+	"io"
 	"net/http"
 	"path/filepath"
 	"runtime"
@@ -21,9 +22,10 @@ import (
 
 // Routes declared once and used for registration, span names, and links.
 var (
-	Home    = route.Get("/")
-	Live    = route.Get("/live")
-	Command = route.Post("/command")
+	Home     = route.Get("/")
+	Live     = route.Get("/live")
+	Progress = route.Get("/progress")
+	Command  = route.Post("/command")
 )
 
 // Subject is the relay subject carrying counter values.
@@ -57,9 +59,10 @@ func New(opts ...stargo.Option) *stargo.App {
 		if err != nil {
 			return err
 		}
-		return c.HTML(Page(count.Load(), Live.Href(), style))
+		return c.HTML(Page(count.Load(), Live.Href(), Progress.Href(), style))
 	})
 	app.Handle(Live, live(hub, &count))
+	app.Handle(Progress, progress)
 	app.Handle(Command, command(hub, &count))
 
 	// Compress whole responses. This page is small, so the example lowers the
@@ -134,6 +137,26 @@ func live(hub *relay.Relay[int64], count *atomic.Int64) stargo.Handler {
 			}
 		}
 	}
+}
+
+func progress(c *stargo.Ctx) error {
+	writer := c.StreamWriter()
+	writer.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	writer.Header().Set("Cache-Control", "no-store")
+	for _, line := range []string{"starting\n", "loading assets\n", "ready\n"} {
+		if _, err := io.WriteString(writer, line); err != nil {
+			return nil // the client is already gone
+		}
+		if err := writer.Flush(); err != nil {
+			return nil // the client is already gone
+		}
+		select {
+		case <-c.R.Context().Done():
+			return nil
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
+	return writer.Close()
 }
 
 func command(hub *relay.Relay[int64], count *atomic.Int64) stargo.Handler {

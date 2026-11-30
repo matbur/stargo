@@ -37,7 +37,15 @@ func (e *HTTPError) Error() string {
 func (e *HTTPError) Unwrap() error { return e.Err }
 
 var (
-	errResponseStarted = errors.New("stargo: response already started")
+	// ErrResponseStarted is returned when a helper or the streaming writer
+	// tries to start a second response.
+	ErrResponseStarted = errors.New("stargo: response already started")
+	// ErrResponseComplete is returned when an operation needs an unfinished
+	// response but the response already completed.
+	ErrResponseComplete = errors.New("stargo: response already complete")
+	// ErrResponseAborted is returned when an operation touches a response that
+	// was aborted.
+	ErrResponseAborted = errors.New("stargo: response aborted")
 
 	// ErrBodyTooLarge is returned when a request body exceeds the effective
 	// limit. A handler that returns it produces 413.

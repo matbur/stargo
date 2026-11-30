@@ -471,9 +471,9 @@ takes the root from configuration instead of `runtime.Caller`.
 
 ## Responses and errors
 
-`Ctx` provides `HTML`, `JSON`, `Text`, `NoContent`, `Redirect`, and `Stream`.
-A second complete response returns an error. A handler that returns `nil`
-without writing anything produces `204`.
+`Ctx` provides `HTML`, `JSON`, `Text`, `NoContent`, `Redirect`, `Stream`, and
+`StreamWriter`. A second complete response returns an error. A handler that
+returns `nil` without writing anything produces `204`.
 
 Errors carrying a status are sent with that status:
 
@@ -484,6 +484,56 @@ return stargo.NewHTTPError(http.StatusNotFound, "no such room")
 Any other error becomes `500` with a generic body, while the real message is
 kept in the request span. If the response already started, the connection is
 aborted instead of appending an error body.
+
+## Streaming responses
+
+`Ctx.StreamWriter` sends a response in chunks instead of buffering the whole
+body:
+
+```go
+app.HandleFunc("GET /report", func(c *stargo.Ctx) error {
+	writer := c.StreamWriter()
+	writer.Header().Set("Content-Type", "text/html; charset=utf-8")
+	if _, err := io.WriteString(writer, "<h1>Report</h1>"); err != nil {
+		return err
+	}
+	if err := writer.Flush(); err != nil {
+		return err
+	}
+	// Slow work continues while the client already has the heading.
+	if _, err := io.WriteString(writer, renderBody()); err != nil {
+		return err
+	}
+	return writer.Close()
+})
+```
+
+`Write` and `Flush` start the response with `200` when it is idle; call
+`WriteHeader` first for another status. An unknown length is sent chunked, and a
+handler that knows the size sets `Content-Length` before the first write.
+`Flush` reaches the compression middleware, so streamed chunks are compressed
+per flush once compression starts; a stream that flushes below the compression
+minimum stays identity.
+
+`State` reports `ResponseIdle`, `ResponseStarted`, `ResponseComplete`,
+`ResponseAborted`, or `ResponseClientGone`. A failed write or flush means the
+client disconnected, sets `request.client_left` on the request span, and
+returns the same error on later calls. `Close` completes the response and is
+harmless to repeat.
+
+`Abort` returns an error for the handler to return. Before the response starts
+it follows the normal error mapping; after it starts the framework closes the
+connection without a terminal chunk, so a truncated body is never accepted as
+complete:
+
+```go
+if err := store.Save(ctx); err != nil {
+	return writer.Abort(err)
+}
+```
+
+A `HEAD` request keeps the status and headers and sends no body. `Ctx.Stream`
+stays the Server-Sent Events helper and handles its own compression.
 
 ## Response compression
 
