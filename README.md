@@ -6,11 +6,12 @@ A small Go web framework modeled on [Stario](https://github.com/stariodev/stario
 - Live pages over Datastar Server-Sent Events.
 - A process-local relay for waking live handlers.
 - Human-readable console output in a terminal: startup, requests, shutdown.
+- Opt-in whole-response compression with brotli, zstd, and gzip.
 - Request tracing as newline-delimited JSON, off by default.
 - `net/http` underneath, with a framework-owned server lifecycle.
 
 Go 1.27 or newer. The module has three direct dependencies: gomponents for
-HTML, brotli, and zstd for stream compression.
+HTML, brotli, and zstd for response compression.
 
 ```sh
 go get github.com/matbur/stargo
@@ -466,6 +467,32 @@ return stargo.NewHTTPError(http.StatusNotFound, "no such room")
 Any other error becomes `500` with a generic body, while the real message is
 kept in the request span. If the response already started, the connection is
 aborted instead of appending an error body.
+
+## Response compression
+
+`stargo.Compress()` is middleware that compresses whole responses with brotli,
+zstd, or gzip when the client accepts one:
+
+```go
+app := stargo.New()
+app.Use(stargo.Compress())
+app.Handle(home, homeHandler)
+```
+
+Negotiation follows `Accept-Encoding` with q-values and the server preference
+brotli, then zstd, then gzip. A compressed response carries `Content-Encoding`
+and `Vary: Accept-Encoding`, and drops `Content-Length`. Responses smaller than
+1 KiB stay identity by default, as do `HEAD`, `1xx`, `204`, `206`, and `304`
+responses, already encoded bodies, `Cache-Control: no-transform`, and content
+types outside the default text, JSON, JavaScript, XML, SVG, and WebAssembly
+allowlist. Event streams already compress themselves and pass through.
+
+`CompressionMinSize`, `CompressionTypes`, `CompressionGzipLevel`,
+`CompressionBrotliQuality`, `CompressionZstdLevel`, and `CompressionZstdWindow`
+change the defaults. `STARGO_COMPRESSION=0` disables the middleware and
+`STARGO_COMPRESSION_MIN_SIZE` sets the minimum size when no explicit option
+overrides them. Register compression before middleware that buffers the final
+body, such as the debug inspector.
 
 ## Forms
 
@@ -1021,6 +1048,6 @@ cover server-side sessions, a login gate, and token checks for unsafe requests.
 The relay ships an HTTP transport, so publishes can cross processes, but it
 still has no durable replay and no Redis, NATS, or Postgres adapter; history is
 bounded and in memory. The tracer exports NDJSON locally and OTLP/HTTP to a
-collector; there is no OTLP/gRPC exporter. SSE compression covers brotli, zstd,
-and gzip. Static assets are served from a fixed index;
-there is no bundler, minifier, or dev watcher.
+collector; there is no OTLP/gRPC exporter. Whole responses and SSE streams
+compress with brotli, zstd, and gzip when the client accepts one. Static assets
+are served from a fixed index; there is no bundler, minifier, or dev watcher.

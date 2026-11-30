@@ -1,11 +1,16 @@
 package app_test
 
 import (
+	"bytes"
 	"context"
+	"io"
 	"net/http"
 	"regexp"
+	"strings"
 	"testing"
 	"time"
+
+	"github.com/andybalholm/brotli"
 
 	"github.com/matbur/stargo"
 	"github.com/matbur/stargo/examples/hello/app"
@@ -46,6 +51,27 @@ func TestPageRendersAndLinksResolve(t *testing.T) {
 	}
 	if !resolves(app.Live.Href()) {
 		t.Fatal("live route does not build its own href")
+	}
+}
+
+func TestPageCompressesForBrotliClient(t *testing.T) {
+	t.Parallel()
+
+	application := app.New(stargo.WithTracer(nil))
+	t.Cleanup(func() { _ = application.Close() })
+
+	response := stargotest.NewClient(t, application).
+		Get("/", stargotest.WithHeader("Accept-Encoding", "br")).
+		AssertStatus(http.StatusOK).
+		AssertHeader("Content-Encoding", "br").
+		AssertHeader("Vary", "Accept-Encoding")
+
+	decoded, err := io.ReadAll(brotli.NewReader(bytes.NewReader(response.Body)))
+	if err != nil {
+		t.Fatalf("brotli decode error = %v", err)
+	}
+	if !strings.Contains(string(decoded), `id="counter"`) {
+		t.Fatalf("decoded page does not contain the counter: %q", decoded)
 	}
 }
 

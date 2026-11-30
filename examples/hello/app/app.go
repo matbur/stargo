@@ -59,6 +59,11 @@ func New(opts ...stargo.Option) *stargo.App {
 	app.Handle(Live, live(hub, &count))
 	app.Handle(Command, command(hub, &count))
 
+	// Compress whole responses. This page is small, so the example lowers the
+	// minimum size; a real application keeps the default. Compression is
+	// registered before the inspector so it sees the final body.
+	app.Use(stargo.Compress(stargo.CompressionMinSize(512)))
+
 	// Start with STARGO_DEBUG=1 to show the overlay over each HTML response.
 	inspector := debug.New(
 		debug.WithRoutes(app.Routes),

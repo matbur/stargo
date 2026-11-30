@@ -6,6 +6,8 @@ import (
 	"io"
 	"net/http"
 	"sync"
+
+	"github.com/matbur/stargo/internal/compress"
 )
 
 // Stream owns one Server-Sent Events response.
@@ -24,7 +26,7 @@ type Stream struct {
 	ctx              context.Context
 	request          *http.Request
 	encoding         string
-	compressor       compressor
+	compressor       compress.Writer
 	compressorClosed bool
 	started          bool
 	closed           bool
@@ -126,13 +128,13 @@ func (s *Stream) prepareLocked() error {
 	header := s.w.Header()
 	if s.encoding != "" && header.Get("Content-Encoding") == "" &&
 		!hasDirective(header.Get("Cache-Control"), "no-transform") {
-		compressor, err := newCompressor(s.encoding, s.w)
+		compressor, err := compress.New(s.encoding, s.w, compress.Defaults())
 		if err != nil {
 			return err
 		}
 		s.compressor = compressor
 		header.Set("Content-Encoding", s.encoding)
-		addVary(header)
+		compress.AddVary(header)
 	}
 	header.Set("Content-Type", contentTypeEventStream)
 	ensureNoCache(header)

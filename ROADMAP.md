@@ -1,8 +1,8 @@
 # Stargo roadmap
 
 Status: sections 1–4, 5.1–5.6, relay replay and cross-process transports (5.5),
-and the durable session store (5.4) are implemented. Three optional changes
-remain, each waiting for its trigger:
+the durable session store (5.4), and whole-response compression (6.1) are
+implemented. Three optional changes remain, each waiting for its trigger:
 
 - `add-user-store` — registration, password reset, and a user store (5.4).
 - `add-relay-durable-history` — relay history that survives a restart (5.5).
@@ -13,9 +13,10 @@ The rest of section 5 lists optional work that stays out until a concrete
 example needs it.
 
 Section 6 is a separate parity backlog against the local `stario/` clone. It
-records features that exist in stario and are missing in stargo, ordered by
-value to stargo rather than by stario's layout. Nothing here is required for
-the current API to stay coherent; each entry waits for its own trigger.
+records features that exist in stario, their status in stargo, and the work
+left, ordered by value to stargo rather than by stario's layout. Nothing here is
+required for the current API to stay coherent; each entry waits for its own
+trigger.
 
 Reference: `stario/` (Python, local clone, not part of this repository).
 Compare against the current Go packages.
@@ -416,21 +417,25 @@ change would cover, and a suggested OpenSpec change. One change per entry.
 
 ### 6.1 Whole-response compression (P0)
 
-Status: not implemented. `sse.Stream` compresses events, and `assets` serves
-precompressed siblings, but `Ctx.HTML`, `Ctx.JSON`, and `Ctx.Text` always write
-identity bytes.
+Status: implemented in `add-response-compression`. `stargo.Compress` is opt-in
+middleware that buffers a response until it can choose between identity and
+brotli, zstd, or gzip. `sse.Stream` keeps compressing its own events and passes
+through the middleware.
 
-Reference: `stario/http/compression.py` and the negotiation and encoding path in
-`stario_cython/exchange.pyx`. Stario negotiates zstd, brotli, and gzip for every
-response, not only streams.
+Before this change: `Ctx.HTML`, `Ctx.JSON`, and `Ctx.Text` always wrote identity
+bytes, while `sse` compressed stream events and `assets` served precompressed
+siblings.
 
-Gap: stargo has no compression layer for ordinary responses, no configuration
-for levels or minimum size, no content-type allowlist, and no interaction rules
-with `HEAD`, `Content-Encoding`, `Cache-Control: no-transform`, or an existing
-`Vary` header. A page or JSON payload pays full wire cost even when the client
-accepts a smaller encoding.
+Current state: negotiation follows `Accept-Encoding` with q-values and the
+preference brotli, then zstd, then gzip. The middleware skips `HEAD`, `1xx`,
+`204`, `206`, `304`, already encoded, `no-transform`, non-allowlisted types,
+event streams, and bodies below a minimum size. It sets `Content-Encoding` and
+`Vary: Accept-Encoding`, drops `Content-Length`, and keeps the response identity
+when a handler flushes before the minimum size. `CompressionMinSize`,
+`CompressionTypes`, and per-encoder level and window options tune it;
+`STARGO_COMPRESSION` and `STARGO_COMPRESSION_MIN_SIZE` set defaults.
 
-Scope a change would cover:
+Scope covered:
 
 - One response-compression seam shared by `Ctx` responses and streamed bodies,
   with zstd, brotli, and gzip.
@@ -453,7 +458,7 @@ adding a second implementation.
 Trigger: the first deployment with real HTML or JSON traffic, a mobile-heavy
 audience, or a proxy that bills egress. Local examples do not need it.
 
-Suggested change: `add-response-compression`.
+Suggested change: `add-response-compression` (done).
 
 ### 6.2 Streaming response writer (P0)
 
@@ -957,7 +962,7 @@ The parity work above adds missing surface. It must not regress these.
 
 ### Order within this backlog
 
-1. `add-response-compression` — highest wire-cost win, shared by 6.2 and 6.11.
+1. `add-response-compression` — done; shared by 6.2 and 6.11.
 2. `add-request-policy` — one bound for every body reader, closes 6.3.
 3. `add-streaming-responses` — enables progressive HTML and compressed chunks.
 4. `add-scoped-middleware`, `add-custom-error-handlers` — route-level control.
