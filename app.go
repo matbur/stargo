@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/matbur/stargo/internal/console"
+	requestbody "github.com/matbur/stargo/internal/request"
 	"github.com/matbur/stargo/route"
 	"github.com/matbur/stargo/trace"
 )
@@ -54,6 +55,7 @@ type App struct {
 	tracer     *trace.Tracer
 	tracerSet  bool
 	name       string
+	policy     RequestPolicy
 	rootCtx    context.Context
 	cancel     context.CancelFunc
 	console    atomic.Pointer[console.Writer]
@@ -75,6 +77,7 @@ func New(opts ...Option) *App {
 		mux:     http.NewServeMux(),
 		rootCtx: rootCtx,
 		cancel:  cancel,
+		policy:  DefaultRequestPolicy(),
 	}
 	for _, opt := range opts {
 		opt(app)
@@ -156,6 +159,12 @@ func (a *App) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		a.chain = chain
 	}
 	a.mu.Unlock()
+
+	policy := a.policy
+	r = r.WithContext(requestbody.WithMaxBody(r.Context(), policy.MaxBodyBytes))
+	if r.Body != nil && r.Body != http.NoBody {
+		r.Body = requestbody.Limit(r.Body, policy.MaxBodyBytes, policy.BodyTimeout)
+	}
 
 	recorder := &statusRecorder{ResponseWriter: w}
 	chain.ServeHTTP(recorder, r)

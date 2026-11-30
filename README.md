@@ -7,6 +7,7 @@ A small Go web framework modeled on [Stario](https://github.com/stariodev/stario
 - A process-local relay for waking live handlers.
 - Human-readable console output in a terminal: startup, requests, shutdown.
 - Opt-in whole-response compression with brotli, zstd, and gzip.
+- A request body, header, and timeout policy applied before handlers.
 - Request tracing as newline-delimited JSON, off by default.
 - `net/http` underneath, with a framework-owned server lifecycle.
 
@@ -332,6 +333,22 @@ never pass user-controlled text there.
 Defaults are stream-safe: `ReadHeaderTimeout` 5s, `WriteTimeout` 0 (a write
 timeout would kill SSE), `IdleTimeout` 120s, shutdown timeout 10s.
 
+The request policy supplies these defaults and also bounds request bodies and
+headers. `stargo.WithRequestPolicy` changes it:
+
+```go
+policy := stargo.DefaultRequestPolicy()
+policy.MaxBodyBytes = 4 << 20
+policy.BodyTimeout = 10 * time.Second
+app := stargo.New(stargo.WithRequestPolicy(policy))
+```
+
+`MaxBodyBytes`, `MaxHeaderBytes`, `ReadHeaderTimeout`, `BodyTimeout`,
+`IdleTimeout`, and `ShutdownTimeout` are applied when the app serves. A
+`ServeOption` passed to `ListenAndServe` or `Serve` still overrides the matching
+server value. A zero field keeps the default, except `BodyTimeout`, where zero
+disables the body timeout.
+
 ```go
 app.ListenAndServe(":8080",
 	stargo.ShutdownTimeout(15*time.Second),
@@ -493,6 +510,41 @@ change the defaults. `STARGO_COMPRESSION=0` disables the middleware and
 `STARGO_COMPRESSION_MIN_SIZE` sets the minimum size when no explicit option
 overrides them. Register compression before middleware that buffers the final
 body, such as the debug inspector.
+
+## Request bodies
+
+`WithRequestPolicy` bounds every served request body before handler code,
+including handlers that read `r.Body` directly. `Ctx.Body` reads the whole body
+and `Ctx.BodyJSON` decodes a JSON body:
+
+```go
+app.HandleFunc("POST /events", func(c *stargo.Ctx) error {
+	var event Event
+	if err := c.BodyJSON(&event, 1<<20); err != nil {
+		return err
+	}
+	return c.NoContent()
+})
+
+app.HandleFunc("POST /raw", func(c *stargo.Ctx) error {
+	raw, err := c.Body(64 << 10)
+	if err != nil {
+		return err
+	}
+	return c.Text(string(raw))
+})
+```
+
+The effective limit is the smaller of the explicit limit and the policy body
+cap; zero uses the policy cap alone. A body is readable once per request: a
+second call returns `stargo.ErrBodyConsumed`. `BodyJSON` accepts
+`application/json` and any `+json` media type.
+
+Body failures are typed and map to HTTP statuses when a handler returns them:
+`ErrBodyTooLarge` is `413`, `ErrBodyTimeout` is `408`,
+`ErrUnsupportedMediaType` is `415`, and `ErrBodyMalformed` is `400`. The
+underlying cause stays on the request span. `forms.Read` and `signals.Read` use
+the same policy cap when it is smaller than their own limit.
 
 ## Forms
 

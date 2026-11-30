@@ -1,8 +1,9 @@
 # Stargo roadmap
 
 Status: sections 1–4, 5.1–5.6, relay replay and cross-process transports (5.5),
-the durable session store (5.4), and whole-response compression (6.1) are
-implemented. Three optional changes remain, each waiting for its trigger:
+the durable session store (5.4), whole-response compression (6.1), and the
+request policy (6.3) are implemented. Three optional changes remain, each
+waiting for its trigger:
 
 - `add-user-store` — registration, password reset, and a user store (5.4).
 - `add-relay-durable-history` — relay history that survives a restart (5.5).
@@ -496,40 +497,36 @@ Suggested change: `add-streaming-responses`.
 
 ### 6.3 Request body helpers and request policy (P0)
 
-Status: partial. `forms.Read` parses form bodies with its own limits, and
-`signals.Read` bounds a Datastar payload. `Ctx` has no generic body helper, and
-the server has no application-wide body or timeout policy.
+Status: implemented in `add-request-policy`. `stargo.WithRequestPolicy` bounds
+bodies and headers and sets body, header, idle, and shutdown timeouts. The
+server wraps every request body before handlers, and `Ctx.Body`/`Ctx.BodyJSON`
+provide typed body reads whose errors map to `413`, `408`, `415`, and `400`.
+`forms.Read` and `signals.Read` take the same policy cap.
 
-Reference: `stario/http/request.py`, `RequestPolicy` in
-`stario/http/config.py`, and `Request.body`/`Request.stream` in
-`stario_cython/exchange.pyx`. Stario applies a body limit, body timeout, header
-limit, and keep-alive policy before handler code.
+Before this change: `forms.Read` parsed form bodies with its own limits, and
+`signals.Read` bounded a Datastar payload. `Ctx` had no generic body helper, and
+the server had no application-wide body or timeout policy.
 
-Gap: a handler that wants JSON must read `r.Body` itself, with no shared bound
-and no consistent status mapping. There is no single place to cap request
-bodies, no body-read timeout, and no standard `413`/`408`/`415` distinction.
-`ReadHeaderTimeout` exists, but `MaxHeaderBytes` and wider request policy do not.
-
-Scope a change would cover:
+Scope covered:
 
 - `Ctx.Body` and `Ctx.BodyJSON` with an explicit maximum, a single-read
-  contract, and sentinel or typed errors for too large, malformed, unsupported
-  media type, and stalled upload.
+  contract, and typed errors for too large, malformed, unsupported media type,
+  and stalled upload.
 - A request-policy option set for maximum body bytes, maximum header bytes,
   header timeout, body timeout, idle/keep-alive timeout, and shutdown drain.
 - Status mapping compatible with `HTTPError`: `413`, `408`, `415`, and `400`,
   with the real cause kept in the request span.
 - Adoption by `forms.Read` and `signals.Read` so one configured policy governs
-  every body reader instead of three unrelated defaults.
+  every body reader.
 - Tests for an oversized body, a slow body, a second read, an empty body, and a
-  handler that ignores the limit explicitly.
+  handler that reads `r.Body` directly past the limit.
 
-Depends on: nothing. Forms and signals can migrate in the same change.
+Depends on: nothing. Forms and signals migrate in the same change.
 
 Trigger: the first JSON API, webhook, or upload route outside `forms`, or the
 first deployment that needs a global body cap.
 
-Suggested change: `add-request-policy`.
+Suggested change: `add-request-policy` (done).
 
 ### 6.4 Scoped middleware and custom router answers (P0)
 
@@ -963,7 +960,7 @@ The parity work above adds missing surface. It must not regress these.
 ### Order within this backlog
 
 1. `add-response-compression` — done; shared by 6.2 and 6.11.
-2. `add-request-policy` — one bound for every body reader, closes 6.3.
+2. `add-request-policy` — done; one bound for every body reader, closes 6.3.
 3. `add-streaming-responses` — enables progressive HTML and compressed chunks.
 4. `add-scoped-middleware`, `add-custom-error-handlers` — route-level control.
 5. `add-host-routing`, `add-named-route-values` — when tenants or subdomains

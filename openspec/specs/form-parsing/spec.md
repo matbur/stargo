@@ -57,7 +57,7 @@ The reader SHALL decode `multipart/form-data` bodies into text fields and upload
 - **THEN** the reader returns an unsupported-media-type or malformed-body error
 
 ### Requirement: Form limits
-The reader SHALL enforce a body limit, a field-count limit, a field-size limit, a file-count limit, and an optional per-file limit.
+The reader SHALL enforce a body limit, a field-count limit, a field-size limit, a file-count limit, and an optional per-file limit. The effective body limit SHALL be the smaller of the reader limit and the request policy body cap.
 
 #### Scenario: Default limits
 - **WHEN** no options are supplied
@@ -76,8 +76,16 @@ The reader SHALL enforce a body limit, a field-count limit, a field-size limit, 
 - **THEN** the reader returns a too-large error
 
 #### Scenario: Custom limit
-- **WHEN** a caller raises the body limit for an upload route
+- **WHEN** a caller raises the body limit up to the request policy cap for an upload route
 - **THEN** a body within the raised limit is accepted
+
+#### Scenario: Policy body cap
+- **WHEN** the request policy caps bodies below the form reader default and a form body exceeds that cap
+- **THEN** the reader returns a too-large error
+
+#### Scenario: Smaller explicit limit
+- **WHEN** a caller passes a body limit smaller than the request policy cap
+- **THEN** the smaller limit governs the read
 
 ### Requirement: Field access
 A form SHALL return the first value or every value of a text field by name.

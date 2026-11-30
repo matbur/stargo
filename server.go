@@ -20,6 +20,7 @@ type ServeOption func(*serveConfig)
 type serveConfig struct {
 	shutdownTimeout   time.Duration
 	readHeaderTimeout time.Duration
+	maxHeaderBytes    int
 	idleTimeout       time.Duration
 	http2             *http.HTTP2Config
 	configure         func(*http.Server)
@@ -30,6 +31,7 @@ func defaultServeConfig() serveConfig {
 	return serveConfig{
 		shutdownTimeout:   10 * time.Second,
 		readHeaderTimeout: 5 * time.Second,
+		maxHeaderBytes:    1 << 20,
 		idleTimeout:       120 * time.Second,
 	}
 }
@@ -97,6 +99,10 @@ func (a *App) Serve(ctx context.Context, ln net.Listener, opts ...ServeOption) e
 	}
 
 	cfg := defaultServeConfig()
+	cfg.shutdownTimeout = a.policy.ShutdownTimeout
+	cfg.readHeaderTimeout = a.policy.ReadHeaderTimeout
+	cfg.maxHeaderBytes = a.policy.MaxHeaderBytes
+	cfg.idleTimeout = a.policy.IdleTimeout
 	for _, opt := range opts {
 		opt(&cfg)
 	}
@@ -116,6 +122,7 @@ func (a *App) Serve(ctx context.Context, ln net.Listener, opts ...ServeOption) e
 	server := &http.Server{
 		Handler:           a,
 		ReadHeaderTimeout: cfg.readHeaderTimeout,
+		MaxHeaderBytes:    cfg.maxHeaderBytes,
 		WriteTimeout:      0, // streamed responses need an unbounded write time
 		IdleTimeout:       cfg.idleTimeout,
 		ErrorLog:          slog.NewLogLogger(slog.Default().Handler(), slog.LevelError),

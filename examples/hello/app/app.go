@@ -4,6 +4,7 @@ package app
 import (
 	"context"
 	"errors"
+	"net/http"
 	"path/filepath"
 	"runtime"
 	"sync/atomic"
@@ -45,7 +46,9 @@ func exampleDir() string {
 
 // New returns the example application.
 func New(opts ...stargo.Option) *stargo.App {
-	app := stargo.New(opts...)
+	policy := stargo.DefaultRequestPolicy()
+	policy.MaxBodyBytes = 1 << 20
+	app := stargo.New(append([]stargo.Option{stargo.WithRequestPolicy(policy)}, opts...)...)
 	hub := relay.New[int64]()
 	var count atomic.Int64
 
@@ -136,7 +139,10 @@ func live(hub *relay.Relay[int64], count *atomic.Int64) stargo.Handler {
 func command(hub *relay.Relay[int64], count *atomic.Int64) stargo.Handler {
 	return func(c *stargo.Ctx) error {
 		if _, err := signals.Read(c.R); err != nil {
-			return stargo.NewHTTPError(400, "invalid signals")
+			if errors.Is(err, signals.ErrTooLarge) {
+				return stargo.NewHTTPError(http.StatusRequestEntityTooLarge, "signals too large")
+			}
+			return stargo.NewHTTPError(http.StatusBadRequest, "invalid signals")
 		}
 		value := count.Add(1)
 		hub.Publish(Subject, value)

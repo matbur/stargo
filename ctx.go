@@ -37,6 +37,9 @@ type Ctx struct {
 	streamed bool
 	status   int
 	stream   *sse.Stream
+
+	bodyMu   sync.Mutex
+	bodyRead bool
 }
 
 // HTML sends HTML. The value may be a context renderer, a writer renderer, a
@@ -200,6 +203,9 @@ func (c *Ctx) handleError(err error) {
 		} else {
 			message = http.StatusText(status)
 		}
+	} else if bodyStatus := bodyErrorStatus(err); bodyStatus != 0 {
+		status = bodyStatus
+		message = http.StatusText(status)
 	}
 
 	c.Span.Fail(err)

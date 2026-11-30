@@ -6,6 +6,8 @@ import (
 	"errors"
 	"io"
 	"net/http"
+
+	requestbody "github.com/matbur/stargo/internal/request"
 )
 
 // DefaultMaxSize is the default payload limit: 1 MiB.
@@ -44,6 +46,9 @@ func Read(request *http.Request, opts ...Option) (map[string]any, error) {
 	for _, opt := range opts {
 		opt(&config)
 	}
+	if max, ok := requestbody.MaxBody(request.Context()); ok && max < config.maxSize {
+		config.maxSize = max
+	}
 
 	var (
 		raw []byte
@@ -65,6 +70,9 @@ func Read(request *http.Request, opts ...Option) (map[string]any, error) {
 		// without buffering it whole.
 		raw, err = io.ReadAll(io.LimitReader(request.Body, config.maxSize+1))
 		if err != nil {
+			if errors.Is(err, requestbody.ErrTooLarge) {
+				return nil, ErrTooLarge
+			}
 			return nil, err
 		}
 		if int64(len(raw)) > config.maxSize {

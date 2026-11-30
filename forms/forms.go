@@ -30,6 +30,8 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+
+	requestbody "github.com/matbur/stargo/internal/request"
 )
 
 const (
@@ -159,6 +161,9 @@ func Read(request *http.Request, opts ...Option) (*Form, error) {
 			opt(&config)
 		}
 	}
+	if max, ok := requestbody.MaxBody(request.Context()); ok && max < config.maxBytes {
+		config.maxBytes = max
+	}
 
 	switch request.Method {
 	case http.MethodGet, http.MethodHead:
@@ -222,6 +227,9 @@ func readBounded(body io.Reader, maxBytes int64) ([]byte, error) {
 	// buffering it whole.
 	raw, err := io.ReadAll(io.LimitReader(body, maxBytes+1))
 	if err != nil {
+		if errors.Is(err, requestbody.ErrTooLarge) {
+			return nil, fmt.Errorf("%w: body exceeds %d bytes", ErrTooLarge, maxBytes)
+		}
 		return nil, fmt.Errorf("%w: %v", ErrMalformed, err)
 	}
 	if int64(len(raw)) > maxBytes {
@@ -241,6 +249,9 @@ func readMultipart(request *http.Request, config config) (*Form, error) {
 		}
 		var maxError *http.MaxBytesError
 		if errors.As(err, &maxError) {
+			return nil, fmt.Errorf("%w: body exceeds %d bytes", ErrTooLarge, config.maxBytes)
+		}
+		if errors.Is(err, requestbody.ErrTooLarge) {
 			return nil, fmt.Errorf("%w: body exceeds %d bytes", ErrTooLarge, config.maxBytes)
 		}
 		if errors.Is(err, http.ErrNotMultipart) || errors.Is(err, http.ErrMissingBoundary) {

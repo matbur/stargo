@@ -75,6 +75,21 @@ func TestPageCompressesForBrotliClient(t *testing.T) {
 	}
 }
 
+func TestCommandRejectsOversizedSignals(t *testing.T) {
+	t.Parallel()
+
+	application := app.New(stargo.WithTracer(nil))
+	t.Cleanup(func() { _ = application.Close() })
+
+	body := bytes.Repeat([]byte("x"), 1<<20+1)
+	client := stargotest.NewClient(t, application)
+	client.Do(client.Request(
+		http.MethodPost,
+		app.Command.Href(),
+		stargotest.WithBody("application/json", body),
+	)).AssertStatus(http.StatusRequestEntityTooLarge)
+}
+
 func TestLiveStreamReceivesPublishedPatch(t *testing.T) {
 	t.Parallel()
 

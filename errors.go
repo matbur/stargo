@@ -3,6 +3,8 @@ package stargo
 import (
 	"errors"
 	"net/http"
+
+	requestbody "github.com/matbur/stargo/internal/request"
 )
 
 // HTTPError is a handler error carrying an HTTP status.
@@ -34,4 +36,36 @@ func (e *HTTPError) Error() string {
 // Unwrap returns the wrapped error.
 func (e *HTTPError) Unwrap() error { return e.Err }
 
-var errResponseStarted = errors.New("stargo: response already started")
+var (
+	errResponseStarted = errors.New("stargo: response already started")
+
+	// ErrBodyTooLarge is returned when a request body exceeds the effective
+	// limit. A handler that returns it produces 413.
+	ErrBodyTooLarge = errors.New("stargo: request body too large")
+	// ErrBodyTimeout is returned when reading a request body exceeds the body
+	// timeout. A handler that returns it produces 408.
+	ErrBodyTimeout = errors.New("stargo: request body timeout")
+	// ErrBodyMalformed is returned when a body cannot be decoded. A handler
+	// that returns it produces 400.
+	ErrBodyMalformed = errors.New("stargo: malformed request body")
+	// ErrUnsupportedMediaType is returned when a body has a media type a helper
+	// does not accept. A handler that returns it produces 415.
+	ErrUnsupportedMediaType = errors.New("stargo: unsupported request media type")
+	// ErrBodyConsumed is returned when a handler reads a request body twice.
+	ErrBodyConsumed = errors.New("stargo: request body already read")
+)
+
+func bodyErrorStatus(err error) int {
+	switch {
+	case errors.Is(err, ErrBodyTooLarge), errors.Is(err, requestbody.ErrTooLarge):
+		return http.StatusRequestEntityTooLarge
+	case errors.Is(err, ErrBodyTimeout), errors.Is(err, requestbody.ErrTimeout):
+		return http.StatusRequestTimeout
+	case errors.Is(err, ErrUnsupportedMediaType):
+		return http.StatusUnsupportedMediaType
+	case errors.Is(err, ErrBodyMalformed):
+		return http.StatusBadRequest
+	default:
+		return 0
+	}
+}
