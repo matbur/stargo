@@ -12,6 +12,11 @@ remain, each waiting for its trigger:
 The rest of section 5 lists optional work that stays out until a concrete
 example needs it.
 
+Section 6 is a separate parity backlog against the local `stario/` clone. It
+records features that exist in stario and are missing in stargo, ordered by
+value to stargo rather than by stario's layout. Nothing here is required for
+the current API to stay coherent; each entry waits for its own trigger.
+
 Reference: `stario/` (Python, local clone, not part of this repository).
 Compare against the current Go packages.
 
@@ -395,6 +400,578 @@ them earlier would freeze decisions the examples cannot yet validate. Revisit
 an entry when its trigger appears, and open one change per entry rather than one
 large "production readiness" change.
 
+## 6. Stario parity backlog
+
+This section records features present in the local `stario/` clone and absent
+in stargo. Priorities are about value to stargo, not stario's own ordering:
+
+- **P0** — a production HTTP gap that affects every response, every request, or
+  a security boundary.
+- **P1** — SDK and developer-experience parity that shapes application code.
+- **P2** — tooling, observability, and deployment parity.
+- **P3** — small API parity that can wait until a caller needs it.
+
+Each entry names the stario reference, the current stargo state, the scope a
+change would cover, and a suggested OpenSpec change. One change per entry.
+
+### 6.1 Whole-response compression (P0)
+
+Status: not implemented. `sse.Stream` compresses events, and `assets` serves
+precompressed siblings, but `Ctx.HTML`, `Ctx.JSON`, and `Ctx.Text` always write
+identity bytes.
+
+Reference: `stario/http/compression.py` and the negotiation and encoding path in
+`stario_cython/exchange.pyx`. Stario negotiates zstd, brotli, and gzip for every
+response, not only streams.
+
+Gap: stargo has no compression layer for ordinary responses, no configuration
+for levels or minimum size, no content-type allowlist, and no interaction rules
+with `HEAD`, `Content-Encoding`, `Cache-Control: no-transform`, or an existing
+`Vary` header. A page or JSON payload pays full wire cost even when the client
+accepts a smaller encoding.
+
+Scope a change would cover:
+
+- One response-compression seam shared by `Ctx` responses and streamed bodies,
+  with zstd, brotli, and gzip.
+- Negotiation from `Accept-Encoding` with q-values, explicit refusal at `q=0`,
+  and a documented preference order consistent with the SSE path.
+- A minimum size threshold, a content-type allowlist, and skips for `HEAD`,
+  already encoded responses, `no-transform`, and `206`/range responses.
+- `Vary: Accept-Encoding`, correct `Content-Encoding`, and preservation of
+  `Content-Type`, cache headers, and `Content-Length` semantics.
+- Configuration for encoder levels and window sizes, with defaults that do not
+  dominate handler cost. Follow the existing option-plus-environment pattern;
+  explicit options win.
+- Tests for q-value selection, refusal, min size, `HEAD`, and a response that
+  starts uncompressed and must not switch mid-body.
+
+Depends on: a response-writing seam that can see the final header set before
+the first body byte. Overlaps 5.2; reuse its negotiation rules rather than
+adding a second implementation.
+
+Trigger: the first deployment with real HTML or JSON traffic, a mobile-heavy
+audience, or a proxy that bills egress. Local examples do not need it.
+
+Suggested change: `add-response-compression`.
+
+### 6.2 Streaming response writer (P0)
+
+Status: not implemented. `Ctx.HTML` renders a gomponents tree into a buffer and
+writes one body. Slow or large pages cannot start earlier, and handlers cannot
+stream partial HTML outside SSE.
+
+Reference: `stario/http/writer.py`. Stario exposes `write_headers`, `write`,
+`drain`, `end`, `abort`, and `started`/`completed`/`closing` state, so a handler
+controls the response progressively.
+
+Gap: stargo has whole-body helpers and an SSE stream, but no general chunked
+response API, no flush-after-chunk contract, and no explicit abort that keeps a
+started response from being framed as complete.
+
+Scope a change would cover:
+
+- A writer value on `Ctx` with `WriteHeader`, `Write`, `Flush`, and `Close`, or
+  equivalent methods that keep the framework response-state checks.
+- Observable states: not started, started, complete, aborted, and client gone.
+- Rules for a second write after completion, an error after headers, and a
+  failed flush.
+- `HEAD` behavior, `Content-Length` when known, and coercion when unknown.
+- Interface with 6.1 so a streamed response can compress and flush per chunk.
+- Tests for time to first byte, ordering, no interleaving, a slow reader, and
+  an abort after a partial body.
+
+Depends on: 6.1 if compressed streaming must ship in the same change; otherwise
+nothing beyond `Ctx`.
+
+Trigger: progressive SSR, a page that renders above-the-fold before a slow
+query, or large file-like responses generated in the handler.
+
+Suggested change: `add-streaming-responses`.
+
+### 6.3 Request body helpers and request policy (P0)
+
+Status: partial. `forms.Read` parses form bodies with its own limits, and
+`signals.Read` bounds a Datastar payload. `Ctx` has no generic body helper, and
+the server has no application-wide body or timeout policy.
+
+Reference: `stario/http/request.py`, `RequestPolicy` in
+`stario/http/config.py`, and `Request.body`/`Request.stream` in
+`stario_cython/exchange.pyx`. Stario applies a body limit, body timeout, header
+limit, and keep-alive policy before handler code.
+
+Gap: a handler that wants JSON must read `r.Body` itself, with no shared bound
+and no consistent status mapping. There is no single place to cap request
+bodies, no body-read timeout, and no standard `413`/`408`/`415` distinction.
+`ReadHeaderTimeout` exists, but `MaxHeaderBytes` and wider request policy do not.
+
+Scope a change would cover:
+
+- `Ctx.Body` and `Ctx.BodyJSON` with an explicit maximum, a single-read
+  contract, and sentinel or typed errors for too large, malformed, unsupported
+  media type, and stalled upload.
+- A request-policy option set for maximum body bytes, maximum header bytes,
+  header timeout, body timeout, idle/keep-alive timeout, and shutdown drain.
+- Status mapping compatible with `HTTPError`: `413`, `408`, `415`, and `400`,
+  with the real cause kept in the request span.
+- Adoption by `forms.Read` and `signals.Read` so one configured policy governs
+  every body reader instead of three unrelated defaults.
+- Tests for an oversized body, a slow body, a second read, an empty body, and a
+  handler that ignores the limit explicitly.
+
+Depends on: nothing. Forms and signals can migrate in the same change.
+
+Trigger: the first JSON API, webhook, or upload route outside `forms`, or the
+first deployment that needs a global body cap.
+
+Suggested change: `add-request-policy`.
+
+### 6.4 Scoped middleware and custom router answers (P0)
+
+Status: not implemented. `App.Use` is global, `App.Handle` takes no middleware,
+and `net/http` supplies the default `404` and `405` answers.
+
+Reference: `Router.use(pattern, *middleware)`, `Router.not_found`,
+`Router.method_not_allowed`, and per-endpoint `middleware=` in
+`stario/http/dispatch.py`.
+
+Gap: middleware cannot be scoped to `/api` or `/admin`, a route cannot carry
+its own guard, and an application cannot render its own `404` page or a `405`
+that lists allowed methods. Wrapping the whole app is the only workaround, and
+it forces path checks into every middleware.
+
+Scope a change would cover:
+
+- `App.Use(pattern, middleware...)` with longest-prefix scope and documented
+  order relative to global middleware.
+- Per-route middleware at registration, applied inside the scoped chain.
+- `App.NotFound(pattern, handler)` and `App.MethodNotAllowed(pattern, handler)`
+  with allowed-method input and a default that preserves `Allow`.
+- Matching rules for patterns with placeholders and catch-alls, plus behavior
+  when registrations overlap.
+- Tests for ordering, nested scopes, a scoped 404, a scoped 405, and a route
+  middleware that rejects before the handler.
+
+Depends on: the current mux and route handles. Host routing (6.5) must not be
+forced into this change.
+
+Trigger: the first API area that needs auth or rate limiting without touching
+public pages, or the first product that needs a branded 404.
+
+Suggested change: `add-scoped-middleware` and `add-custom-error-handlers`.
+
+### 6.5 Host routing and named route values (P1)
+
+Status: not implemented. `route.New` rejects host-qualified paths, and `Href`
+substitutes placeholders positionally only. A raw `HandleFunc("host/path", ...)`
+can register something, but no route handle or URL builder follows it.
+
+Reference: host segments in `stario/http/segment.py`, host routing in
+`stario/http/dispatch.py`, and keyword values in `Route.href` in
+`stario/http/route.py`. Stario supports exact hosts, parameterized host labels,
+and terminal host catch-alls, with hostless routes as fallback.
+
+Gap: multi-tenant or subdomain apps cannot declare a host route through the
+public API, cannot build a link for one, and cannot name route values. A
+positional `Href` becomes fragile as soon as a route has two placeholders.
+
+Scope a change would cover:
+
+- Host patterns in `route.New`: exact, `{name}`, and terminal `{name...}`, with
+  lowercasing for exact labels and validation rules.
+- Host-aware registration and dispatch with a documented fallback to hostless
+  routes and precedence between exact, parameterized, and catch-all hosts.
+- `Href` values by placeholder name, retaining the positional form for
+  compatibility, plus duplicate and missing-value errors.
+- Query and fragment behavior that keeps the existing `URL` builder.
+- Tests for host precedence, parameter extraction, catch-all hosts, named
+  values, and links that round-trip into dispatch.
+
+Depends on: 6.4 if scoped middleware must apply to host trees; otherwise only
+`route`.
+
+Trigger: a real tenant or subdomain feature, or a route with enough placeholders
+that positional links cause mistakes.
+
+Suggested change: `add-host-routing` and `add-named-route-values`.
+
+### 6.6 Security middleware and safe redirects (P0)
+
+Status: partial. `csrf` covers token-based protection for unsafe methods.
+There is no baseline security-header middleware, no header-based same-origin
+check, and redirect/navigation targets receive only minimal validation.
+
+Reference: `security_headers` and `same_origin` in `stario/http/middleware.py`,
+and `normalized_location` in `stario/http/redirect.py`. Stario rejects
+cross-origin state changes from `Origin` and `Sec-Fetch-Site`, sets `nosniff`,
+frame, referrer, and HSTS headers, and refuses redirect targets with control
+characters, backslashes, or a non-http(s) scheme.
+
+Gap: an application that does not add headers by hand ships none. A cookie
+login without token CSRF has no header-only fallback. `Ctx.Redirect` accepts any
+non-empty location, and `sse.Navigate` assigns the URL to `window.location`
+without scheme validation, so a `javascript:` target can pass through.
+
+Scope a change would cover:
+
+- `security_headers` with `nosniff`, configurable frame and referrer policy, and
+  opt-in HSTS with `includeSubDomains`.
+- `same_origin` with `Sec-Fetch-Site` and `Origin` rules, `allow_same_site`,
+  trusted origins, and exempt path prefixes compared against the raw path.
+- A documented relationship to `csrf`: header middleware is not a replacement
+  for tokens on older browsers; both may run.
+- Redirect and navigation validation: reject CR/LF, backslash, and non-http(s)
+  schemes, require an app-relative or absolute http(s) target, and percent-encode
+  the result.
+- Tests for each header, cross-origin blocking, trusted origins, exempt
+  prefixes, and every rejected redirect shape.
+
+Depends on: nothing. `csrf` stays as the token path.
+
+Trigger: the first cookie-authenticated deployment, or any handler that accepts
+a redirect target from a form or query.
+
+Suggested change: `add-security-middleware` and `add-safe-redirects`.
+
+### 6.7 Datastar SDK parity (P1)
+
+Status: partial. The core attributes, fetch actions, map forms, event variants,
+and SSE patches exist. Several stario helpers are absent.
+
+Reference: `stario/datastar/{sse,signals,actions,attributes,tags,debug}.py`.
+
+Gap, in concrete pieces:
+
+- SSE: no `ReplaceURL` (`history.replaceState`) counterpart; `Navigate` exists.
+- Request: no `IsDatastar` helper for the `Datastar-Request` header, so one
+  handler cannot branch cleanly between an SSE answer and a page/redirect.
+- Bootstrap: no `ModuleScript` helper for the Datastar CDN script tag.
+- Development: no `debug_inspector` overlay showing live signals.
+- Actions: no `Query`, `Clipboard`, `Intl`, or `Fit`; no `Peek`, `SetAll`, or
+  `ToggleAll`; no `queries=` argument for URL query parameters.
+- Attributes: no `OnRaf`, `OnResize`, `QueryString`, `ReplaceURL`,
+  `ScrollIntoView`, `ViewTransition`, or `Signal`; no Pro `Animate`,
+  `CustomValidity`, or `MatchMedia`.
+- Composition: `Effect`, `On`, and `Init` take one expression, not several
+  statements; `Debounce`/`Throttle` are bare durations without leading/trailing
+  control; no public `Literal` for safe values inside JavaScript expressions.
+
+Scope a change would cover:
+
+- The free Datastar helpers first: `ReplaceURL`, `IsDatastar`, `ModuleScript`,
+  the missing free attributes and actions, multi-statement composition, and
+  typed timing.
+- `debug_inspector` as an opt-in component, not injected by default.
+- Pro attributes behind one separate change, only when a page actually uses the
+  Pro bundle.
+- Validation and escaping rules consistent with the existing package: trusted
+  JavaScript stays explicit, JSON payloads stay data.
+
+Depends on: `add-datastar-extra-attributes` (done) and the existing SSE surface.
+
+Trigger: a live page that needs URL sync, mixed page/SSE handlers, resize or
+animation hooks, or a Datastar version whose SDK surface has moved.
+
+Suggested change: `add-datastar-parity`, `add-datastar-debug-inspector`, then
+`add-datastar-pro-attributes` only if needed.
+
+### 6.8 Markup helper parity (P1)
+
+Status: different foundation. Stargo renders HTML with gomponents and does not
+ship its own tag catalog, attribute helpers, or template compiler.
+
+Reference: `stario/markup/{svg,attributes,baked,slots,types}.py`. Stario ships an
+SVG catalog, `classes`, `styles`, `aria`, `data`, `Comment`, attribute-key and
+CSS validation, and `baked` static templates with slots.
+
+Gap: gomponents covers standard HTML and basic attributes. It has no SVG
+catalog, no class/style/ARIA/static-data helpers, no safe comment constructor,
+and no precompiled static template path. The last one matters for pages whose
+markup is mostly constant.
+
+Scope a change would cover:
+
+- An SVG catalog in the same style gomponents uses for HTML, with the SVG
+  elements the examples need.
+- `classes`, `styles`, `aria`, and `data` helpers that render valid attribute
+  values and reject values that could escape their declaration.
+- `Comment` for trusted HTML comments, with a safe default.
+- Attribute-key validation at render time, matching the gomponents trust model
+  without accepting user-controlled names.
+- `baked`-style compilation and slots as a separate change; do not mix it with
+  helper parity.
+- Tests for escaping, invalid CSS, invalid attribute names, SVG rendering, and
+  a baked template with and without slots.
+
+Depends on: nothing. Keep gomponents as the renderer; do not fork it.
+
+Trigger: the first inline SVG asset, or a static page that repeats enough
+markup to justify a compiled template.
+
+Suggested change: `add-svg-catalog`, `add-markup-helpers`, then
+`add-baked-markup`.
+
+### 6.9 Testing parity (P1)
+
+Status: partial. `testing` has a buffered client, cookie jar, redirect control,
+form and multipart encoding, HTML assertions, and an SSE parser. It runs against
+`httptest.NewServer`.
+
+Reference: `stario/testing/{client,tracer,pages,vtime,wire,load}.py`. Stario runs
+tests through the production protocol, exposes `TestTracer` span queries, checks
+every reachable page for 5xx, broken links, and duplicate ids, and provides a
+virtual-time event loop.
+
+Gap: stargo tests cannot assert spans, cannot crawl a page graph, cannot advance
+timers without sleeping, and do not exercise framing or compression because the
+client uses a real test server. The `httptest` choice is fine for handler tests;
+the missing pieces are the assertions and the wire-level option.
+
+Scope a change would cover:
+
+- A test tracer that records finished spans and answers `Span`, `FindSpan`,
+  `Events`, `HasEvent`, and `HasAttribute` queries, with a response-to-span link.
+- A page checker that follows local links, reports status problems, broken local
+  links, and duplicate ids, and can also check parameterless GET routes.
+- A virtual clock for tests of debounce, timeout, and sliding expiration, if it
+  can be added without making the production clock injectable everywhere.
+- A wire-level client that feeds HTTP/1.1 bytes to the handler stack, only if
+  framing, compression, or response-start behavior needs coverage.
+- Tests for each helper, including a deliberately broken page and a failed span.
+
+Depends on: a stable trace API (6.10 if links and lifecycle land first).
+
+Trigger: the first test that needs to prove a span attribute, the first UI with
+enough links that manual page checks miss a break, or a timer-heavy feature that
+makes real sleeps slow.
+
+Suggested change: `add-test-tracer`, `add-page-checker`,
+`add-virtual-time`, and `add-wire-test-client`.
+
+### 6.10 Telemetry parity (P2)
+
+Status: partial and different. `trace` writes NDJSON, exports OTLP/HTTP, samples,
+and propagates W3C context. It does not provide stario's developer tracers or
+span graph features.
+
+Reference: `stario/telemetry/{tty,sqlite,json,spans,core}.py`. Stario has a live
+TTY tracer, a SQLite tracer, span links, `new_trace`, `rename`, batch `attrs`,
+an exception helper, and sink statistics.
+
+Gap: there is no live terminal view of a request tree, no queryable local trace
+store, no span links for cross-trace relationships, no way to rename a span
+after creation, no batch attribute setter, and no counters for dropped or failed
+writes beyond `DroppedSpans`.
+
+Scope a change would cover:
+
+- A TTY tracer with a compact span tree, status, duration, selected attributes,
+  and an ASCII fallback.
+- A SQLite tracer with a documented schema, batched writes, and query examples.
+- Span links, `NewTrace`, `Rename`, batch `Attrs`, and an `Exception` helper that
+  maps to an OTel exception event.
+- Sink statistics: dropped spans, serialization errors, writer errors, and last
+  error, surfaced on the tracer.
+- Tests for each sink, link mapping in OTLP, rename after start, and stats after
+  a forced drop.
+
+Depends on: the span record and OTLP mapping staying stable. Keep NDJSON and OTLP
+working; these are additions, not replacements.
+
+Trigger: local debugging that a trace file cannot answer, or a deployment that
+wants traces in SQLite without a collector.
+
+Suggested change: `add-tty-tracer`, `add-sqlite-tracer`, `add-span-links`, then
+`add-telemetry-stats`.
+
+### 6.11 Live directory files and load-time compression (P2)
+
+Status: partial. `assets` indexes and hashes a fixed tree at startup and serves
+precompressed siblings. `filesystem` loads individual files with containment
+checks and `ReloadOnChange`.
+
+Reference: `Files` in `stario/filesystem.py`. Stario serves a live directory at
+a URL prefix with ETag/304, ranges, HEAD, and in-memory compression of
+compressible files at load.
+
+Gap: stargo cannot serve a directory whose files change after startup, and it
+cannot compress a file at runtime; every compressed variant must exist on disk.
+A `Files`-style handler for uploads or generated content is missing.
+
+Scope a change would cover:
+
+- A `files` handler over a directory that resolves per request, with the same
+  containment, hidden-file, and symlink rules as `assets`.
+- Strong ETags, `304`, ranges, `HEAD`, and cache policy for stable paths.
+- Optional in-memory compression at load or first use, reusing 6.1's negotiation
+  and bounds; precompressed siblings stay the preferred path.
+- A documented story for files added or replaced while serving.
+- Tests for a file created after startup, a replaced file, a traversal attempt,
+  a range, and a compressed response.
+
+Depends on: 5.3 (done) and 6.1 for runtime compression.
+
+Trigger: an uploads directory, generated reports, or a development mode that
+must not restart to serve a new file.
+
+Suggested change: `add-live-files`.
+
+### 6.12 Server configuration, TLS, and Unix sockets (P2)
+
+Status: minimal. `ListenAndServe(addr)` and `Serve(ctx, listener)` cover TCP and
+custom listeners. Environment configuration exists only for tracing, console,
+and debug.
+
+Reference: `ServerConfig`, `RequestPolicy`, and `server_config_from_env` in
+`stario/http/config.py`; TLS loading in `stario/http/tls.py`. Stario reads
+`STARIO_*` for host, port, Unix socket, TLS certificate paths, backlog,
+compression, request limits, and shutdown.
+
+Gap: stargo has no environment mapping for listen address or server policy, no
+TLS certificate/key helper with documented defaults, no Unix-socket helper, and
+no connection cap. Applications repeat the same `net.Listen` and `tls.Listen`
+code and invent their own env names.
+
+Scope a change would cover:
+
+- A server-config option set and `STARGO_*` environment mapping for host, port,
+  Unix socket, TLS certificate/key, read/header/idle timeouts, shutdown timeout,
+  maximum header bytes, and maximum connections. Explicit options win.
+- `ServeTLS` and `ListenUnix` helpers that keep the existing `Serve` lifecycle.
+- A connection cap that rejects or closes excess connections without breaking
+  shutdown accounting.
+- Documentation of what does not map from stario: worker threads and
+  `SO_REUSEPORT` are Go runtime concerns, not stargo options.
+- Tests for env precedence, TLS startup, Unix-socket startup, and a capped
+  listener.
+
+Depends on: nothing. 6.1 and 6.3 add fields to the same config when they land.
+
+Trigger: the first container or platform deployment, or the first service that
+needs TLS termination inside the process or a Unix socket.
+
+Suggested change: `add-server-config`.
+
+### 6.13 Pluggable JSON codec (P2)
+
+Status: not implemented. `encoding/json` is called directly in `Ctx.JSON`,
+SSE signal patches, `signals.Read`, telemetry, and testing.
+
+Reference: `stario/json.py` and its process-wide `set_codec(encode, decode)`.
+Stario uses one codec for responses, Datastar signals, telemetry, and tests.
+
+Gap: an application that uses a faster or stricter codec cannot swap it without
+forking framework packages, and different packages can disagree about number,
+time, or custom-type encoding.
+
+Scope a change would cover:
+
+- A `json` package with `SetCodec(encode, decode)`, text and byte encode paths,
+  and a documented error contract.
+- A default codec with the same behavior as today, so existing applications do
+  not change on upgrade.
+- Adoption in `Ctx.JSON`, SSE signal patches, `signals.Read`, telemetry, and
+  testing helpers.
+- A documented concurrency rule: configure at startup, not during live traffic,
+  unless replacement is explicitly synchronized.
+- Tests for a swapped codec on every adopted path and for a codec that returns
+  bytes versus text.
+
+Depends on: nothing. Do not add validation or application models to this seam.
+
+Trigger: an application that already standardizes on another JSON library, or a
+profile that shows stdlib encoding as a hot spot.
+
+Suggested change: `add-json-codec`.
+
+### 6.14 Ordered form fields and part limits (P3)
+
+Status: partial. `forms.Form` stores values in maps, so the order of field names
+across the submission is lost. The multipart reader relies on stdlib limits and
+does not expose a part-header byte cap.
+
+Reference: `Form.items`, `Form.as_dict`, `Form.file_items`, and
+`max_part_header_bytes` in `stario/forms/`.
+
+Gap: a handler cannot reproduce submission order for audit, signature, or
+rendering purposes, and an oversized part header is rejected only by the stdlib
+default.
+
+Scope a change would cover:
+
+- Ordered field and file slices alongside the existing maps, preserving the
+  current lookup API.
+- `Items`, `AsDict(last bool)`, and `FileItems` methods.
+- `WithMaxPartHeaderBytes` with a safe default and a clear error.
+- Tests for order, repeated names, empty fields, and an oversized part header.
+
+Depends on: `add-form-parsing` (done).
+
+Trigger: the first form whose order matters, or a security review that wants an
+explicit part-header bound.
+
+Suggested change: `add-ordered-form-fields`.
+
+### 6.15 Request state and match information (P3)
+
+Status: not implemented. `Ctx` exposes `W`, `R`, and `Span`; route values come
+only from `r.PathValue`, and there is no per-request state bag.
+
+Reference: `Context.state`, `Context.match`, and `Match.pattern`/`Match.params`
+in `stario/http/context.py`.
+
+Gap: middleware must invent its own context keys, and a handler cannot read the
+matched route pattern or a parameter map from the framework value.
+
+Scope a change would cover:
+
+- A lazily allocated `Ctx.State` map with a documented lifetime of one request.
+- A `Ctx.Match` value carrying the pattern and decoded parameters.
+- Helpers for middleware that wants to pass a value to the handler without a
+  package-level context key.
+- Tests for state isolation between requests, nested middleware, and a
+  parameterized match.
+
+Depends on: nothing. Keep `r.Context()` and `PathValue` working.
+
+Trigger: the first middleware that needs to hand a value to a handler, or the
+first handler that wants the matched pattern for logging or rendering.
+
+Suggested change: `add-request-state`.
+
+### 6.16 Do not port from stario
+
+Stargo is ahead in several areas. Do not replace these with stario behavior:
+
+- Relay: stargo has history, replay, cursors, cross-process transports, and an
+  HTTP adapter; stario is process-local only.
+- Sessions, auth, CSRF tokens, flash, and the SQL store: stargo has them; stario
+  does not.
+- OTLP export, sampling, and W3C context propagation: stargo has them.
+- Bounded forms, signed cookies, hashed assets, and the request/route debug
+  overlay: stargo has them.
+- Server worker threads and `SO_REUSEPORT`: Go-specific analogues, not stargo
+  features to add.
+
+The parity work above adds missing surface. It must not regress these.
+
+### Order within this backlog
+
+1. `add-response-compression` — highest wire-cost win, shared by 6.2 and 6.11.
+2. `add-request-policy` — one bound for every body reader, closes 6.3.
+3. `add-streaming-responses` — enables progressive HTML and compressed chunks.
+4. `add-scoped-middleware`, `add-custom-error-handlers` — route-level control.
+5. `add-host-routing`, `add-named-route-values` — when tenants or subdomains
+   appear.
+6. `add-security-middleware`, `add-safe-redirects` — security boundary first.
+7. `add-datastar-parity` — live-page ergonomics; split out debug and Pro.
+8. `add-svg-catalog`, `add-markup-helpers` — first inline SVG or static page.
+9. `add-test-tracer`, `add-page-checker` — assertions and crawl coverage.
+10. `add-tty-tracer`, `add-sqlite-tracer`, `add-span-links` — local debugging.
+11. `add-server-config`, `add-json-codec` — deployment and transport plumbing.
+12. `add-live-files` — when uploads or generated files appear.
+13. P3 entries when a caller touches the relevant API.
+
 ## Recommended order
 
 1. `add-form-parsing` — done
@@ -407,3 +984,5 @@ large "production readiness" change.
 8. `add-redis-relay-transport`, `add-nats-relay-transport`,
    `add-postgres-relay-transport` — external adapters behind the transport
    interface, one per need (5.5)
+9. Section 6 parity backlog, in its own order, only when an entry's trigger
+   appears. It is not a prerequisite for the current API.
