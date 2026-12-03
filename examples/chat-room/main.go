@@ -13,6 +13,7 @@ import (
 	"github.com/matbur/stargo/examples/chat-room/app/features/room"
 	"github.com/matbur/stargo/relay"
 	"github.com/matbur/stargo/relay/httptransport"
+	"github.com/matbur/stargo/trace"
 )
 
 func newApp(database *chatdb.DB, hub *relay.Relay[struct{}], opts ...stargo.Option) *stargo.App {
@@ -77,7 +78,28 @@ func main() {
 	}
 	defer func() { _ = hub.Close() }()
 
-	app := newApp(database, hub)
+	// The environment still drives the file, TTY, and OTLP destinations.
+	// CHAT_TRACE_SQL adds the example's SQLite database as a local span store.
+	traceOptions := []trace.Option{trace.ServiceName("chat-room")}
+	var traceStore *trace.SQLStore
+	if cfg.TraceSQL {
+		store, err := trace.NewSQLStore(database.DB)
+		if err != nil {
+			log.Fatal(err)
+		}
+		if err := store.EnsureSchema(context.Background()); err != nil {
+			log.Fatal(err)
+		}
+		traceStore = store
+		traceOptions = append(traceOptions, trace.SQL(store))
+	}
+	tracer := trace.FromEnv(traceOptions...)
+	if tracer == nil && traceStore != nil {
+		// TRACE=0 disables tracing even when CHAT_TRACE_SQL is set.
+		_ = traceStore.Close()
+	}
+
+	app := newApp(database, hub, stargo.WithTracer(tracer))
 	defer func() { _ = app.Close() }()
 
 	if cfg.Hub {

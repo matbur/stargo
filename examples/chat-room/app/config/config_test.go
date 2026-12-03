@@ -12,6 +12,7 @@ func TestDefaults(t *testing.T) {
 	t.Setenv("CHAT_HUB", "")
 	t.Setenv("CHAT_HUB_URL", "")
 	t.Setenv("CHAT_RELAY_SCOPE", "")
+	t.Setenv("CHAT_TRACE_SQL", "")
 
 	got := config.FromEnv()
 	if got.DBPath != config.DefaultDBPath {
@@ -25,6 +26,9 @@ func TestDefaults(t *testing.T) {
 	}
 	if got.RelayScope != "local" {
 		t.Fatalf("RelayScope = %q, want local", got.RelayScope)
+	}
+	if got.TraceSQL {
+		t.Fatal("TraceSQL = true, want false")
 	}
 }
 
@@ -48,6 +52,7 @@ func TestOverrides(t *testing.T) {
 	t.Setenv("CHAT_HUB", "1")
 	t.Setenv("CHAT_HUB_URL", " http://localhost:8080/relay ")
 	t.Setenv("CHAT_RELAY_SCOPE", "custom")
+	t.Setenv("CHAT_TRACE_SQL", "1")
 
 	got := config.FromEnv()
 	if got.DBPath != "/tmp/chat.db" {
@@ -64,5 +69,8 @@ func TestOverrides(t *testing.T) {
 	}
 	if got.RelayScope != "custom" {
 		t.Fatalf("RelayScope = %q, want custom", got.RelayScope)
+	}
+	if !got.TraceSQL {
+		t.Fatal("TraceSQL = false, want true")
 	}
 }

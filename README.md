@@ -1433,13 +1433,20 @@ Tracing is off by default: no file is created and span calls are no-ops. Set
 | `OTEL_SERVICE_NAME` | `service.name` resource attribute; `stargo.WithName` wins when set. |
 | `OTEL_TRACES_SAMPLER` | `always_on`, `always_off`, `traceidratio`, or a `parentbased_*` variant. Default `parentbased_always_on`. |
 | `OTEL_TRACES_SAMPLER_ARG` | Ratio for the `*traceidratio` samplers. |
+| `STARGO_TRACE_TTY` | `1`, `true`, `on`, or `-`: enable the live terminal tree on stdout. `0`, `off`, `false`, or empty: off. Other values leave it off. |
+| `STARGO_TRACE_TTY_COLOR` | `1`/`true` forces ANSI color and Unicode glyphs; `0`/`false` forces plain ASCII. Empty: detect from the writer. |
+| `STARGO_TRACE_TTY_VERBOSE` | `1`/`true` prints every span and event attribute. |
+| `STARGO_TRACE_TTY_ATTRS` | Comma-separated attribute allowlist. Empty keeps the default list. |
+| `STARGO_TRACE_TTY_WIDTH` | Maximum rendered line width in cells. Default 120. |
 
 ```sh
 TRACE=trace.ndjson go run ./examples/hello
 TRACE=- go run ./examples/hello
 TRACE=1 TRACE_FILE=/var/log/stargo.ndjson TRACE_MAX_MB=64 TRACE_KEEP=3 go run ./examples/hello
+STARGO_TRACE_TTY=1 go run ./examples/hello
+STARGO_TRACE_TTY=1 STARGO_TRACE_TTY_VERBOSE=1 go run ./examples/chat-room
 OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4318 go run ./examples/chat-room
-TRACE=trace.ndjson OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4318 go run ./examples/chat-room
+TRACE=trace.ndjson STARGO_TRACE_TTY=1 OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4318 go run ./examples/chat-room
 ```
 
 Programmatic tracing uses the same options:
@@ -1457,6 +1464,132 @@ app := stargo.New(stargo.WithTracer(tracer))
 The OTLP exporter sends JSON over HTTP with no extra module dependency. Spans
 are batched, retried on transient failures, and dropped spans are counted like
 the local writer.
+
+### Live terminal tree
+
+`STARGO_TRACE_TTY=1` adds a live view without replacing NDJSON or OTLP.
+The renderer buffers each trace until its root span finishes, then prints the
+finished children under their parent with status, duration, selected attributes,
+and events:
+
+```text
+ok  GET /rooms 1.42ms [http.method="GET" http.route="/rooms" http.status=200]
+|-- ok  db.rooms 310us
+|  `-- ok  sql.select 120us
+`-- ok  render 840us
+     * cache.miss 0s
+```
+
+The prefix `*` or `·` marks a span event, and its duration is relative to the
+span start.
+A failed span uses `ERR` or `✗`, prints `error="..."`, and turns red when color
+is on.
+A span whose parent is missing, or that ends after its parent was already
+rendered, prints at the root with a `parent=...` note instead of being dropped.
+The view is completion-ordered for such late spans; normal request trees render
+in start order.
+
+Color and Unicode are automatic only when the writer is a terminal, `TERM` is
+not `dumb`, and `NO_COLOR` is not set.
+Any other writer falls back to pure ASCII with no escape sequences.
+The default attribute allowlist is `http.method`, `http.route`, `http.path`,
+`http.status`, `request.client_left`, and `span.dropped_events`.
+Span names, attribute keys and values, and event names are escaped, so span data
+cannot inject terminal control sequences or extra lines.
+
+Programmatic use exposes the same controls:
+
+```go
+tracer := trace.New(
+	trace.TTY(os.Stdout,
+		trace.TTYColor(true),
+		trace.TTYVerbose(true),
+		trace.TTYAttributes("http.method", "http.route", "http.status"),
+		trace.TTYMaxWidth(160),
+	),
+)
+```
+
+The destination has a bounded queue and at most 256 pending traces and 1024
+spans per trace.
+Overflow renders pending spans immediately instead of growing without limit:
+the oldest pending trace is evicted for the trace cap, and the trace that
+exceeds the span cap is rendered.
+A full queue drops and counts spans, so a slow terminal never delays a handler.
+
+### SQLite trace store
+
+`trace.SQLStore` writes spans to a SQL table through a `*sql.DB` that the caller
+owns, so the framework module adds no database driver.
+Create the schema before serving traffic, then add the store as a destination:
+
+```go
+store, err := trace.NewSQLStore(db, trace.WithSQLTable("stargo_spans"))
+if err != nil {
+	return err
+}
+if err := store.EnsureSchema(ctx); err != nil {
+	return err
+}
+tracer := trace.New(trace.SQL(store))
+defer tracer.Close()
+```
+
+The tracer closes the store and its insert goroutine.
+Call `store.Close()` directly only when a store is built without being added to
+a tracer.
+
+The default table is `stargo_spans`; `trace.WithSQLTablePrefix("app_")` derives
+`app_stargo_spans` instead.
+`EnsureSchema` is idempotent and creates a `(trace_id, start_ns)` index.
+The schema stores `span_id`, `trace_id`, `parent_id`, `name`, `kind`, `status`,
+`error`, `start_ns`, `end_ns`, `duration_ns`, `attributes`, and `events`.
+Attributes and events are JSON text.
+
+Options control flow: `trace.WithSQLBatchSize(128)`,
+`trace.WithSQLFlushInterval(time.Second)`, `trace.WithSQLQueueSize(4096)`, and
+`trace.WithSQLErrorHook(func(err error) { ... })`.
+`store.Errors()` and `store.LastError()` expose serialization and insert
+failures, and failed records still appear in `Tracer.DroppedSpans()`.
+
+A recent trace:
+
+```sql
+SELECT trace_id,
+       MIN(start_ns) AS started,
+       MAX(end_ns) AS ended,
+       COUNT(*) AS spans,
+       MAX(CASE WHEN status = 'error' THEN 1 ELSE 0 END) AS failed
+FROM stargo_spans
+GROUP BY trace_id
+ORDER BY started DESC
+LIMIT 20;
+```
+
+A span tree join:
+
+```sql
+SELECT child.name,
+       child.duration_ns / 1e6 AS ms,
+       parent.name AS parent
+FROM stargo_spans AS child
+LEFT JOIN stargo_spans AS parent ON parent.span_id = child.parent_id
+WHERE child.trace_id = ?
+ORDER BY child.start_ns;
+```
+
+Attribute queries use SQLite JSON functions:
+
+```sql
+SELECT name, status, duration_ns
+FROM stargo_spans
+WHERE json_extract(attributes, '$."http.status"') >= 500
+ORDER BY start_ns DESC;
+```
+
+The Go helpers `store.RecentTraces(ctx, limit)` and
+`store.SpansForTrace(ctx, traceID)` run equivalent queries and decode the JSON
+columns into `trace.SpanRecord` values.
 
 Request spans continue a valid W3C `traceparent` and keep `tracestate`.
 When tracing is enabled, the framework writes the request span's `traceparent` on every response, including custom error pages and unmatched requests, so a client can correlate a response with its server span.

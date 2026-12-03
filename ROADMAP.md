@@ -5,8 +5,9 @@ durable relay history (5.5), the durable session store and user store (5.4),
 whole-response compression (6.1), streaming responses (6.2), the request policy
 (6.3), scoped middleware and custom error handlers (6.4), host routing and named
 route values (6.5), security middleware and safe redirects (6.6), Datastar SDK
-parity (6.7), the SVG catalog and markup helpers (6.8), and the test tracer and
-page checker (6.9) are implemented.
+parity (6.7), the SVG catalog and markup helpers (6.8), the test tracer and page
+checker (6.9), and the TTY and SQLite trace destinations (6.10) are implemented.
+Span links and sink statistics (6.10) remain.
 Baked markup stays a separate future change.
 One optional change remains, waiting for its trigger:
 
@@ -813,38 +814,41 @@ Suggested change: `add-virtual-time` and `add-wire-test-client` remain.
 ### 6.10 Telemetry parity (P2)
 
 Status: partial and different. `trace` writes NDJSON, exports OTLP/HTTP, samples,
-and propagates W3C context. It does not provide stario's developer tracers or
-span graph features.
+and propagates W3C context.
+It now has a live TTY tracer and a queryable SQLite tracer.
+It does not provide stario's span graph features beyond those destinations.
 
 Reference: `stario/telemetry/{tty,sqlite,json,spans,core}.py`. Stario has a live
 TTY tracer, a SQLite tracer, span links, `new_trace`, `rename`, batch `attrs`,
 an exception helper, and sink statistics.
 
-Gap: there is no live terminal view of a request tree, no queryable local trace
-store, no span links for cross-trace relationships, no way to rename a span
-after creation, no batch attribute setter, and no counters for dropped or failed
-writes beyond `DroppedSpans`.
+Gap: there are no span links for cross-trace relationships, no way to rename a
+span after creation, no batch attribute setter, no exception helper, and no
+sink counters beyond `DroppedSpans` and the SQL store's error counter.
 
-Scope a change would cover:
+Implemented:
 
 - A TTY tracer with a compact span tree, status, duration, selected attributes,
-  and an ASCII fallback.
-- A SQLite tracer with a documented schema, batched writes, and query examples.
+  events, and an ASCII fallback (`add-tty-tracer`).
+- A SQLite tracer with a documented schema, batched writes, error accounting,
+  query helpers, and query examples (`add-sqlite-tracer`).
+
+Remaining scope:
+
 - Span links, `NewTrace`, `Rename`, batch `Attrs`, and an `Exception` helper that
   maps to an OTel exception event.
 - Sink statistics: dropped spans, serialization errors, writer errors, and last
   error, surfaced on the tracer.
-- Tests for each sink, link mapping in OTLP, rename after start, and stats after
-  a forced drop.
+- Tests for link mapping in OTLP, rename after start, and stats after a forced
+  drop.
 
 Depends on: the span record and OTLP mapping staying stable. Keep NDJSON and OTLP
 working; these are additions, not replacements.
 
-Trigger: local debugging that a trace file cannot answer, or a deployment that
-wants traces in SQLite without a collector.
+Trigger: cross-trace relationships in a local trace view, or a sink whose
+failures need to be visible on the tracer.
 
-Suggested change: `add-tty-tracer`, `add-sqlite-tracer`, `add-span-links`, then
-`add-telemetry-stats`.
+Suggested change: `add-span-links`, then `add-telemetry-stats`.
 
 ### 6.11 Live directory files and load-time compression (P2)
 
@@ -1036,7 +1040,8 @@ The parity work above adds missing surface. It must not regress these.
 9. `add-test-tracer`, `add-page-checker` — done; assertions and crawl coverage.
    `add-virtual-time` and `add-wire-test-client` when a timer or framing test
    needs them.
-10. `add-tty-tracer`, `add-sqlite-tracer`, `add-span-links` — local debugging.
+10. `add-tty-tracer`, `add-sqlite-tracer` — done; local debugging.
+    `add-span-links` and `add-telemetry-stats` remain.
 11. `add-server-config`, `add-json-codec` — deployment and transport plumbing.
 12. `add-live-files` — when uploads or generated files appear.
 13. P3 entries when a caller touches the relevant API.

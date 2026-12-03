@@ -41,7 +41,7 @@ Live tests start the app on a real listener and read the event stream as lines.
 
 ```
 main.go                  config, database, relay, route registration, server
-app/config               CHAT_DB_PATH, CHAT_ADDR, and relay scope handling
+app/config               CHAT_DB_PATH, CHAT_ADDR, relay scope, and trace SQL handling
 app/db                   SQLite open, pool limits, schema application
 app/common               identity, page shell, embedded CSS, truncation
 app/routes               every route handle, as a leaf package
@@ -99,6 +99,47 @@ the process restarts.
 Identity is per browser tab. The page embeds a fresh eight-character id,
 adjective-animal username, and color as Datastar signals, and a small init
 script restores the values from `sessionStorage` on later loads in that tab.
+
+## Tracing
+
+The example uses the framework tracer, so the standard tracing variables work
+unchanged.
+
+```sh
+# Live terminal tree.
+STARGO_TRACE_TTY=1 CHAT_DB_PATH=./chat.db go run .
+
+# Live tree plus spans in the example's SQLite database.
+STARGO_TRACE_TTY=1 CHAT_TRACE_SQL=1 CHAT_DB_PATH=./chat.db go run .
+
+# NDJSON plus the SQLite store.
+TRACE=trace.ndjson CHAT_TRACE_SQL=1 CHAT_DB_PATH=./chat.db go run .
+```
+
+`CHAT_TRACE_SQL=1` creates `stargo_spans` in the same database and adds
+`trace.SQL` to the tracer built from the environment.
+The TTY destination is driven only by `STARGO_TRACE_TTY*`, so it can be enabled
+or disabled without changing the SQL option.
+
+A recent request:
+
+```sql
+SELECT trace_id, MIN(start_ns), MAX(end_ns), COUNT(*)
+FROM stargo_spans
+GROUP BY trace_id
+ORDER BY MIN(start_ns) DESC
+LIMIT 10;
+```
+
+A span tree:
+
+```sql
+SELECT child.name, child.duration_ns / 1e6 AS ms, parent.name AS parent
+FROM stargo_spans AS child
+LEFT JOIN stargo_spans AS parent ON parent.span_id = child.parent_id
+WHERE child.trace_id = ?
+ORDER BY child.start_ns;
+```
 
 ## Cluster mode
 

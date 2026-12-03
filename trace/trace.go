@@ -36,6 +36,8 @@ type target struct {
 type config struct {
 	targets       []target
 	collectors    []*Collector
+	tty           *ttyConfig
+	sqlStores     []*SQLStore
 	otlp          *otlpConfig
 	sampler       Sampler
 	serviceName   string
@@ -159,7 +161,7 @@ func New(opts ...Option) *Tracer {
 	for _, opt := range opts {
 		opt(&cfg)
 	}
-	if len(cfg.targets) == 0 && cfg.otlp == nil && len(cfg.collectors) == 0 {
+	if !cfg.hasDestination() {
 		cfg.targets = []target{{path: "trace.ndjson"}}
 	}
 	return buildTracer(cfg)
@@ -170,9 +172,15 @@ func buildTracer(cfg config) *Tracer {
 	if sampler == nil {
 		sampler = ParentBased(AlwaysOn())
 	}
-	tracer := &Tracer{sinks: make([]sink, 0, len(cfg.targets)+len(cfg.collectors)+1), sampler: sampler}
+	tracer := &Tracer{sinks: make([]sink, 0, len(cfg.targets)+len(cfg.collectors)+len(cfg.sqlStores)+2), sampler: sampler}
 	for _, destination := range cfg.targets {
 		tracer.sinks = append(tracer.sinks, newWriter(cfg, destination))
+	}
+	if cfg.tty != nil {
+		tracer.sinks = append(tracer.sinks, newTTYSink(cfg, *cfg.tty))
+	}
+	for _, store := range cfg.sqlStores {
+		tracer.sinks = append(tracer.sinks, store)
 	}
 	for _, collector := range cfg.collectors {
 		tracer.sinks = append(tracer.sinks, collector)
@@ -225,6 +233,10 @@ func FromEnv(opts ...Option) *Tracer {
 		cfg.sampler = sampler
 	}
 
+	if tty := ttyFromEnv(); tty != nil {
+		cfg.tty = tty
+	}
+
 	value := strings.TrimSpace(os.Getenv("TRACE"))
 	switch strings.ToLower(value) {
 	case "0", "off", "false":
@@ -255,10 +267,62 @@ func FromEnv(opts ...Option) *Tracer {
 	for _, opt := range opts {
 		opt(&cfg)
 	}
-	if len(cfg.targets) == 0 && cfg.otlp == nil && len(cfg.collectors) == 0 {
+	if !cfg.hasDestination() {
 		return nil
 	}
 	return buildTracer(cfg)
+}
+
+func (c config) hasDestination() bool {
+	return len(c.targets) > 0 || c.otlp != nil || len(c.collectors) > 0 || c.tty != nil || len(c.sqlStores) > 0
+}
+
+// ttyFromEnv builds a TTY destination from STARGO_TRACE_TTY and the
+// accompanying STARGO_TRACE_TTY_* variables. It returns nil when the
+// destination is unset or disabled.
+func ttyFromEnv() *ttyConfig {
+	value := strings.ToLower(strings.TrimSpace(os.Getenv("STARGO_TRACE_TTY")))
+	switch value {
+	case "1", "true", "on", "yes", "always", "-":
+		// Enabled below.
+	default:
+		return nil
+	}
+	cfg := &ttyConfig{writer: os.Stdout, width: defaultTTYWidth}
+	if color := envOptionalBool("STARGO_TRACE_TTY_COLOR"); color != nil {
+		cfg.color = color
+	}
+	if verbose := envOptionalBool("STARGO_TRACE_TTY_VERBOSE"); verbose != nil {
+		cfg.verbose = *verbose
+	}
+	if raw := strings.TrimSpace(os.Getenv("STARGO_TRACE_TTY_ATTRS")); raw != "" {
+		cfg.attributes = make([]string, 0, 4)
+		for _, key := range strings.Split(raw, ",") {
+			if trimmed := strings.TrimSpace(key); trimmed != "" {
+				cfg.attributes = append(cfg.attributes, trimmed)
+			}
+		}
+	}
+	if width, err := strconv.Atoi(strings.TrimSpace(os.Getenv("STARGO_TRACE_TTY_WIDTH"))); err == nil && width > 0 {
+		cfg.width = width
+	}
+	return cfg
+}
+
+func envOptionalBool(name string) *bool {
+	value := strings.ToLower(strings.TrimSpace(os.Getenv(name)))
+	switch value {
+	case "":
+		return nil
+	case "1", "true", "on", "yes", "always":
+		enabled := true
+		return &enabled
+	case "0", "false", "off", "no", "never":
+		disabled := false
+		return &disabled
+	default:
+		return nil
+	}
 }
 
 func otlpEndpointFromEnv() (endpoint string, exact bool, ok bool) {

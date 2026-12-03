@@ -24,9 +24,9 @@ type SpanRecord struct {
 
 // SpanEvent is one timestamped event on a SpanRecord.
 type SpanEvent struct {
-	TimeNS     int64
-	Name       string
-	Attributes map[string]any
+	TimeNS     int64          `json:"time_ns"`
+	Name       string         `json:"name"`
+	Attributes map[string]any `json:"attributes,omitempty"`
 }
 
 // Collector is an in-process sink that keeps finished span records in memory.
