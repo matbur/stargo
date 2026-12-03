@@ -198,12 +198,20 @@ func TestScriptRemoveNavigatePing(t *testing.T) {
 				"data: elements <script data-effect=\"el.remove();\">setTimeout(() => window.location = \"/next\");</script>\n\n",
 		},
 		{
+			name:  "navigate encodes spaces",
+			write: func(s *sse.Stream) error { return s.Navigate("/a b") },
+			want: "event: datastar-patch-elements\n" +
+				"data: mode append\n" +
+				"data: selector body\n" +
+				"data: elements <script data-effect=\"el.remove();\">setTimeout(() => window.location = \"/a%20b\");</script>\n\n",
+		},
+		{
 			name:  "navigate escapes JSON",
 			write: func(s *sse.Stream) error { return s.Navigate("/a\"b") },
 			want: "event: datastar-patch-elements\n" +
 				"data: mode append\n" +
 				"data: selector body\n" +
-				"data: elements <script data-effect=\"el.remove();\">setTimeout(() => window.location = \"/a\\\"b\");</script>\n\n",
+				"data: elements <script data-effect=\"el.remove();\">setTimeout(() => window.location = \"/a%22b\");</script>\n\n",
 		},
 		{
 			name:  "ping",
@@ -257,6 +265,12 @@ func TestValidationWritesNothing(t *testing.T) {
 		}},
 		{"newline in removal selector", func(s *sse.Stream) error {
 			return s.Remove("a\nb")
+		}},
+		{"unsafe navigation target", func(s *sse.Stream) error {
+			return s.Navigate("javascript:alert(1)")
+		}},
+		{"newline in navigation target", func(s *sse.Stream) error {
+			return s.Navigate("/a\nb")
 		}},
 		{"newline in ping", func(s *sse.Stream) error {
 			return s.Ping("a\nb")

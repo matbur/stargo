@@ -503,6 +503,14 @@ takes the root from configuration instead of `runtime.Caller`.
 `StreamWriter`. A second complete response returns an error. A handler that
 returns `nil` without writing anything produces `204`.
 
+`Ctx.Redirect` validates and percent-encodes its target with the `redirect`
+package. It accepts an app-relative path, a `//host/path` network-path reference
+such as a route handle's host href, and an absolute http(s) URL. A CR or LF, a
+backslash, another scheme, a bare relative path, or a missing host returns an
+error before any response starts. `sse.Navigate` uses the same rules. Call
+`redirect.Normalize` directly when a target must be checked before a helper uses
+it.
+
 Errors carrying a status are sent with that status:
 
 ```go
@@ -855,7 +863,7 @@ unauthenticated, so the gate fails closed.
 
 Argon2id is deliberately expensive (64 MiB per verification). Rate-limit a
 public login endpoint. There is no registration, password reset, or user store
-yet. CSRF protection is covered next.
+yet. Security headers, same-origin checks, and CSRF protection are covered next.
 [`examples/auth`](examples/auth/) shows the full login, protected page, and
 logout flow.
 
@@ -887,6 +895,63 @@ session.
 The queue is one JSON string in the session data map, so a durable store keeps
 it. Add before `session.Destroy`: a destroyed session cannot accept a flash,
 which is why a logout notice needs a fresh session or an inline message.
+
+## Security headers and same-origin checks
+
+`security.Headers` sets baseline response headers before the handler runs, so a
+handler may still override one deliberately:
+
+```go
+app.Use(security.Headers())
+```
+
+The defaults are `X-Content-Type-Options: nosniff`,
+`X-Frame-Options: DENY`, and
+`Referrer-Policy: strict-origin-when-cross-origin`. HSTS is absent until it is
+enabled:
+
+```go
+app.Use(security.Headers(
+	security.WithFrameOptions("SAMEORIGIN"),
+	security.WithReferrerPolicy("no-referrer"),
+	security.WithHSTS(365*24*time.Hour),
+))
+```
+
+An empty frame or referrer value omits that header. HSTS emits
+`max-age=<seconds>; includeSubDomains`; use it only when the whole site is
+served over HTTPS.
+
+`security.SameOrigin` rejects a state-changing request that browser headers show
+came from another origin. It needs no session or token:
+
+```go
+app.Use(manager.Middleware())
+app.Use(security.SameOrigin(
+	security.WithTrustedOrigins("https://pay.example.com"),
+	security.WithExemptPaths("/hooks"),
+))
+app.Use(csrf.Middleware())
+```
+
+`GET`, `HEAD`, `OPTIONS`, and `TRACE` pass. For other methods,
+`Sec-Fetch-Site: same-origin` and `none` pass; `same-site` passes only with
+`security.WithAllowSameSite`. Without `Sec-Fetch-Site`, an `Origin` must match
+the `Host` authority after lowercasing and stripping ports 80 and 443; `null`,
+a malformed origin, or a mismatch is rejected. A request with neither header
+passes, because a non-browser client such as curl or a server webhook has no
+user cookie to misuse. A rejected request receives `403` and never reaches the
+handler.
+
+`WithTrustedOrigins` accepts an exact `http(s)://host[:port]` for a deliberate
+cross-site post such as a payment return. `WithExemptPaths` skips the check under
+a raw path prefix: `/hooks` covers `/hooks` and `/hooks/github`, not `/hooksx`
+or `/hooks%2Fx`.
+
+The gate complements token CSRF rather than replacing it. It covers a cookie
+login without tokens on browsers that send `Sec-Fetch-Site` or `Origin`; `csrf`
+stays the enforcement for older browsers and form submissions. Both may run
+together.
 
 ## CSRF protection
 
@@ -929,6 +994,9 @@ stays readable by `forms.Read`, so the handler sees every field and upload.
 
 The token lives in the session and changes with a new session. `SameSite=Lax`
 stays the cookie default, but the token is the enforcement for unsafe methods.
+`security.SameOrigin` may run before this middleware to reject cross-origin
+requests without reading the body; keep the token check for browsers that send
+neither header.
 
 ## Testing
 
@@ -1176,7 +1244,7 @@ Four runnable examples build up the framework:
 | [`examples/hello-world`](examples/hello-world/) | One route, one handler, one page, no JavaScript |
 | [`examples/hello`](examples/hello/) | The live-page model with Datastar and a relay |
 | [`examples/chat-room`](examples/chat-room/) | Lobby, per-room pages, SQLite, identity, live streams, and an HTTP relay hub for cluster mode |
-| [`examples/auth`](examples/auth/) | Password login, CSRF-protected forms, a SQLite-backed session, and a protected page |
+| [`examples/auth`](examples/auth/) | Password login, security headers and a same-origin gate, CSRF-protected forms, a SQLite-backed session, and a protected page |
 
 ```sh
 make run-hello-world   # http://localhost:8080
@@ -1215,8 +1283,9 @@ and how to read the numbers.
 
 ## Not included
 
-No registration, password reset, or user store; `session`, `auth`, and `csrf`
-cover server-side sessions, a login gate, and token checks for unsafe requests.
+No registration, password reset, or user store; `session`, `auth`, `csrf`, and
+`security` cover server-side sessions, a login gate, token checks, and baseline
+security headers with a same-origin gate.
 The relay ships an HTTP transport, so publishes can cross processes, but it
 still has no durable replay and no Redis, NATS, or Postgres adapter; history is
 bounded and in memory. The tracer exports NDJSON locally and OTLP/HTTP to a

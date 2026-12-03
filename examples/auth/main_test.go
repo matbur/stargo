@@ -153,3 +153,18 @@ func TestLoginFlashShownOnce(t *testing.T) {
 		AssertStatus(http.StatusOK).
 		AssertNotContains("Signed in as demo.")
 }
+
+func TestSecurityHeadersAndCrossOriginGate(t *testing.T) {
+	t.Parallel()
+
+	client := newTestClient(t, stargotest.WithoutRedirects())
+	client.Get("/login").
+		AssertStatus(http.StatusOK).
+		AssertHeader("X-Content-Type-Options", "nosniff").
+		AssertHeader("X-Frame-Options", "DENY").
+		AssertHeader("Referrer-Policy", "strict-origin-when-cross-origin")
+
+	client.PostForm("/login", url.Values{}, stargotest.WithHeader("Sec-Fetch-Site", "cross-site")).
+		AssertStatus(http.StatusForbidden).
+		AssertContains("Cross-origin request blocked")
+}

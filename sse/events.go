@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/matbur/stargo/internal/render"
+	"github.com/matbur/stargo/redirect"
 )
 
 const (
@@ -156,8 +157,15 @@ func (s *Stream) Remove(selector string, opts ...Option) error {
 }
 
 // Navigate makes the browser load url from an SSE response.
+//
+// The target is validated and percent-encoded by the redirect package. An
+// invalid target returns an error and writes no event.
 func (s *Stream) Navigate(url string, opts ...Option) error {
-	encoded, err := json.Marshal(url)
+	normalized, err := redirect.Normalize(url)
+	if err != nil {
+		return err
+	}
+	encoded, err := json.Marshal(normalized)
 	if err != nil {
 		return err
 	}

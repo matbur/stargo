@@ -9,6 +9,7 @@ import (
 	"sync"
 
 	"github.com/matbur/stargo/internal/render"
+	"github.com/matbur/stargo/redirect"
 	"github.com/matbur/stargo/sse"
 	"github.com/matbur/stargo/trace"
 )
@@ -92,12 +93,17 @@ func (c *Ctx) NoContent() error {
 }
 
 // Redirect sends a redirect with an empty body.
+//
+// The location is validated and percent-encoded by the redirect package. An
+// empty, bare relative, non-http(s), or hostless target returns an error and
+// starts no response.
 func (c *Ctx) Redirect(status int, location string) error {
 	if status < 300 || status > 399 {
 		return fmt.Errorf("stargo: redirect status must be 3xx, got %d", status)
 	}
-	if location == "" {
-		return fmt.Errorf("stargo: redirect location is empty")
+	normalized, err := redirect.Normalize(location)
+	if err != nil {
+		return err
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -107,7 +113,7 @@ func (c *Ctx) Redirect(status int, location string) error {
 	c.started = true
 	c.complete = true
 	c.status = status
-	c.W.Header().Set("Location", location)
+	c.W.Header().Set("Location", normalized)
 	c.W.WriteHeader(status)
 	return nil
 }

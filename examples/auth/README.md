@@ -4,11 +4,16 @@ Password login with a durable server-side session, CSRF-protected forms, a
 protected page, and logout. The demo account is `demo` with the password from
 `AUTH_PASSWORD` (default `stargo-demo`).
 
-The app registers the session middleware first, then `csrf.Middleware`, then
-`auth.RequireUser` with a redirect to `/login`. The login and logout forms carry
-a hidden field from `csrf.Field`. The login and logout handlers use `forms`,
-`auth`, `csrf`, `flash`, and `session` directly; there is no user database or
-registration.
+The app registers `security.Headers` first, then the session middleware, then
+`security.SameOrigin`, then `csrf.Middleware`, and finally `auth.RequireUser`
+with a redirect to `/login`. The login and logout forms carry a hidden field
+from `csrf.Field`. The login and logout handlers use `forms`, `auth`, `csrf`,
+`flash`, and `session` directly; there is no user database or registration.
+
+`security.Headers` adds `nosniff`, a `DENY` frame policy, and a strict referrer
+policy. `security.SameOrigin` rejects a cross-origin POST from its
+`Sec-Fetch-Site` or `Origin` header before the CSRF token is read. Token CSRF
+stays enabled for browsers that send neither header.
 
 Sessions live in SQLite through `session.SQLStore`, so a login can survive a
 restart. The example is a separate Go module because SQLite must never become a

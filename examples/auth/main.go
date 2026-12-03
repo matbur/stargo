@@ -16,6 +16,7 @@ import (
 	"github.com/matbur/stargo/flash"
 	"github.com/matbur/stargo/forms"
 	"github.com/matbur/stargo/route"
+	"github.com/matbur/stargo/security"
 	"github.com/matbur/stargo/session"
 
 	_ "modernc.org/sqlite"
@@ -50,7 +51,9 @@ func newApp(password string, store session.Store, opts ...stargo.Option) (*starg
 	}
 
 	app := stargo.New(opts...)
+	app.Use(security.Headers())
 	app.Use(manager.Middleware())
+	app.Use(security.SameOrigin())
 	app.Use(csrf.Middleware())
 
 	require := auth.RequireUser(auth.RedirectTo("/login"))

@@ -3,7 +3,8 @@
 Status: sections 1–4, 5.1–5.6, relay replay and cross-process transports (5.5),
 the durable session store (5.4), whole-response compression (6.1), streaming
 responses (6.2), the request policy (6.3), scoped middleware and custom error
-handlers (6.4), and host routing and named route values (6.5) are implemented.
+handlers (6.4), host routing and named route values (6.5), and security
+middleware and safe redirects (6.6) are implemented.
 Three optional changes remain, each waiting for
 its trigger:
 
@@ -628,41 +629,50 @@ Suggested change: `add-host-routing` and `add-named-route-values` (done).
 
 ### 6.6 Security middleware and safe redirects (P0)
 
-Status: partial. `csrf` covers token-based protection for unsafe methods.
-There is no baseline security-header middleware, no header-based same-origin
-check, and redirect/navigation targets receive only minimal validation.
+Status: implemented in `add-security-middleware`. The `security` package adds
+`Headers` and `SameOrigin`; the `redirect` package adds shared target
+normalization for `Ctx.Redirect` and `sse.Stream.Navigate`.
 
-Reference: `security_headers` and `same_origin` in `stario/http/middleware.py`,
-and `normalized_location` in `stario/http/redirect.py`. Stario rejects
-cross-origin state changes from `Origin` and `Sec-Fetch-Site`, sets `nosniff`,
-frame, referrer, and HSTS headers, and refuses redirect targets with control
-characters, backslashes, or a non-http(s) scheme.
+Before this change: `csrf` covered token-based protection for unsafe methods, but
+an application that did not add headers by hand shipped none, a cookie login had
+no header-only fallback, and redirect or navigation targets received only an
+emptiness check.
 
-Gap: an application that does not add headers by hand ships none. A cookie
-login without token CSRF has no header-only fallback. `Ctx.Redirect` accepts any
-non-empty location, and `sse.Navigate` assigns the URL to `window.location`
-without scheme validation, so a `javascript:` target can pass through.
+Current state: `security.Headers` always sets
+`X-Content-Type-Options: nosniff`, defaults `X-Frame-Options` to `DENY` and
+`Referrer-Policy` to `strict-origin-when-cross-origin`, and adds HSTS with
+`includeSubDomains` only through `WithHSTS`. Empty frame or referrer options omit
+the header, and a handler may override any of them. `security.SameOrigin` checks
+`Sec-Fetch-Site` and `Origin` on unsafe methods, supports `WithAllowSameSite`,
+`WithTrustedOrigins`, and `WithExemptPaths` against the raw path, and answers
+`403` without calling the handler. `redirect.Normalize` accepts app-relative
+paths, network-path references, and absolute http(s) URLs, rejects control
+characters, backslashes, other schemes, bare relative paths, and missing hosts,
+and percent-encodes the result. Both response paths use it, so a `javascript:`
+target cannot reach `Location` or `window.location`.
 
-Scope a change would cover:
+Scope covered:
 
-- `security_headers` with `nosniff`, configurable frame and referrer policy, and
+- Baseline headers with `nosniff`, configurable frame and referrer policy, and
   opt-in HSTS with `includeSubDomains`.
-- `same_origin` with `Sec-Fetch-Site` and `Origin` rules, `allow_same_site`,
-  trusted origins, and exempt path prefixes compared against the raw path.
-- A documented relationship to `csrf`: header middleware is not a replacement
-  for tokens on older browsers; both may run.
-- Redirect and navigation validation: reject CR/LF, backslash, and non-http(s)
-  schemes, require an app-relative or absolute http(s) target, and percent-encode
-  the result.
+- A same-origin gate with `Sec-Fetch-Site` and `Origin` rules,
+  `WithAllowSameSite`, trusted origins, and exempt raw path prefixes.
+- A documented relationship to `csrf`: the header gate is not a replacement for
+  tokens on older browsers; both may run.
+- Redirect and navigation validation with one shared implementation, including
+  percent-encoding and rejection of CR/LF, backslash, non-http(s) schemes, and
+  relative paths.
 - Tests for each header, cross-origin blocking, trusted origins, exempt
-  prefixes, and every rejected redirect shape.
+  prefixes, raw-path comparison, and every rejected redirect and navigation
+  shape.
 
 Depends on: nothing. `csrf` stays as the token path.
 
 Trigger: the first cookie-authenticated deployment, or any handler that accepts
-a redirect target from a form or query.
+a redirect target from a form or query. `examples/auth` is that deployment.
 
-Suggested change: `add-security-middleware` and `add-safe-redirects`.
+Suggested change: `add-security-middleware` (done), covering the safe-redirect
+work.
 
 ### 6.7 Datastar SDK parity (P1)
 
@@ -996,7 +1006,8 @@ The parity work above adds missing surface. It must not regress these.
    control.
 5. `add-host-routing`, `add-named-route-values` — when tenants or subdomains
    appear.
-6. `add-security-middleware`, `add-safe-redirects` — security boundary first.
+6. `add-security-middleware`, `add-safe-redirects` — done; security boundary
+   and shared target validation.
 7. `add-datastar-parity` — live-page ergonomics; split out debug and Pro.
 8. `add-svg-catalog`, `add-markup-helpers` — first inline SVG or static page.
 9. `add-test-tracer`, `add-page-checker` — assertions and crawl coverage.
