@@ -19,6 +19,58 @@ func (n writerNode) Render(w io.Writer) error {
 	return err
 }
 
+func TestResponseSpanContext(t *testing.T) {
+	t.Parallel()
+
+	const traceparent = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"
+
+	tests := []struct {
+		name       string
+		header     http.Header
+		ok         bool
+		sampled    bool
+		tracestate string
+	}{
+		{
+			name:       "valid",
+			header:     http.Header{"Traceparent": {traceparent}, "Tracestate": {"vendor=value"}},
+			ok:         true,
+			sampled:    true,
+			tracestate: "vendor=value",
+		},
+		{
+			name:   "unsampled",
+			header: http.Header{"Traceparent": {"00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-00"}},
+			ok:     true,
+		},
+		{name: "absent", header: http.Header{}},
+		{name: "bad flags", header: http.Header{"Traceparent": {"00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-0z"}}},
+		{name: "zero trace", header: http.Header{"Traceparent": {"00-00000000000000000000000000000000-00f067aa0ba902b7-01"}}},
+		{name: "short span", header: http.Header{"Traceparent": {"00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa-01"}}},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			response := &stargotest.Response{Header: test.header}
+			context, ok := response.SpanContext()
+			if ok != test.ok {
+				t.Fatalf("SpanContext() ok = %v, want %v", ok, test.ok)
+			}
+			if !ok {
+				return
+			}
+			if context.Sampled != test.sampled {
+				t.Fatalf("sampled = %v, want %v", context.Sampled, test.sampled)
+			}
+			if context.TraceState != test.tracestate {
+				t.Fatalf("tracestate = %q, want %q", context.TraceState, test.tracestate)
+			}
+		})
+	}
+}
+
 func TestResponseTextAndJSON(t *testing.T) {
 	t.Parallel()
 

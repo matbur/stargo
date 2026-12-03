@@ -410,6 +410,7 @@ func (a *App) wrap(pattern string, handler Handler, middleware ...Middleware) ht
 func (a *App) serveCtx(w http.ResponseWriter, r *http.Request, pattern string, defaultStatus int, handler Handler) {
 	span := a.requestSpan(r, pattern)
 	r = r.WithContext(trace.ContextWithSpan(r.Context(), span))
+	injectResponseTrace(r.Context(), w.Header())
 	c := &Ctx{
 		W:             w,
 		R:             r,
@@ -451,6 +452,7 @@ func (a *App) wrapHTTP(pattern string, handler http.Handler, middleware ...Middl
 	core := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		span := a.requestSpan(r, pattern)
 		r = r.WithContext(trace.ContextWithSpan(r.Context(), span))
+		injectResponseTrace(r.Context(), w.Header())
 		span.Attr("http.route", pattern)
 		span.Attr("http.method", r.Method)
 		span.Attr("http.path", r.URL.Path)
@@ -603,8 +605,19 @@ func (a *App) serveUnmatched(w http.ResponseWriter, r *http.Request) {
 	span.Attr("http.method", r.Method)
 	span.Attr("http.path", r.URL.Path)
 	span.Attr("http.status", status)
+	injectResponseTrace(trace.ContextWithSpan(r.Context(), span), w.Header())
 	defer span.End()
 	captured.replay(w)
+}
+
+// injectResponseTrace writes the response trace context unless an outer layer
+// already set one. Injecting before the handler runs keeps a handler's own
+// traceparent, and this guard keeps a middleware's value as well.
+func injectResponseTrace(ctx context.Context, header http.Header) {
+	if header == nil || header.Get("traceparent") != "" {
+		return
+	}
+	trace.Inject(ctx, header)
 }
 
 // serveError runs a custom error handler with the status it defaults to when it

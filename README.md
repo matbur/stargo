@@ -1321,6 +1321,67 @@ patch, ok := stream.NextPatch()
 use. The package has no DOM or CSS selector engine; assertions match body
 fragments.
 
+`NewTracer` records the spans the application produces. Bind it with
+`stargo.WithTracer`, send requests through the client, then query by name, id,
+or the response `traceparent`:
+
+```go
+tracer := stargotest.NewTracer(t)
+app := stargo.New(stargo.WithTracer(tracer.Tracer()))
+app.HandleFunc("GET /rooms/{id}", func(c *stargo.Ctx) error {
+	c.Span.Attr("handler", "room")
+	c.Span.Event("rendered", nil)
+	return c.HTML("<h1>Room</h1>")
+})
+
+client := stargotest.NewClient(t, app)
+response := client.Get("/rooms/42")
+
+span := tracer.SpanForResponse(response)
+tracer.HasAttribute(span, "http.status", 200)
+tracer.HasEvent(span, "rendered")
+```
+
+`Span`, `FindSpan`, and `SpanForResponse` wait up to one second for a span to
+finish; `WithSpanWait` changes the wait. A missing span fails the test instead of
+returning a zero value, so a typo cannot turn an assertion into a false pass.
+
+The helper only sees finished spans that the configured tracer recorded. It does
+not prove that tracing is enabled, that a sampler kept a span, or that a
+production destination delivered it. Test those settings through the tracer
+configuration or the destination itself.
+A sampled-out request still gets a response `traceparent` with the sampled flag
+clear, but it has no span the helper can return.
+
+`NewPageChecker` crawls same-origin links and reports status problems, broken
+local links, duplicate HTML ids, and redirect loops:
+
+```go
+checker := stargotest.NewPageChecker(t, client)
+report := checker.Collect("/")
+if !report.OK() {
+	t.Log(report.Error())
+}
+
+// Or fail the test with every problem in one message.
+checker.Check("/")
+```
+
+`CheckRoutes` and `CheckApp` start from every parameterless GET route, skipping
+parameterized and non-GET routes instead of inventing values:
+
+```go
+checker.CheckApp(app)
+```
+
+A crawl never leaves the test server's scheme and host. External links are
+skipped, fragments are ignored, query strings stay distinct, and redirects are
+bounded by `WithPageRedirects`. Links resolve against the response URL; a
+`<base>` element is ignored.
+Backslashes count as path separators, as in a browser, before the origin check.
+`WithMaxPages`, `AllowStatus`, and `WithPageTimeout` tune the limits; statuses
+500 and above are always problems.
+
 ## Console output
 
 When standard output is a terminal, starting the server prints a startup
@@ -1398,6 +1459,8 @@ are batched, retried on transient failures, and dropped spans are counted like
 the local writer.
 
 Request spans continue a valid W3C `traceparent` and keep `tracestate`.
+When tracing is enabled, the framework writes the request span's `traceparent` on every response, including custom error pages and unmatched requests, so a client can correlate a response with its server span.
+A sampled-out trace keeps the header with the sampled flag clear.
 Handlers propagate the context to outgoing calls:
 
 ```go

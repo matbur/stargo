@@ -5,7 +5,8 @@ durable relay history (5.5), the durable session store and user store (5.4),
 whole-response compression (6.1), streaming responses (6.2), the request policy
 (6.3), scoped middleware and custom error handlers (6.4), host routing and named
 route values (6.5), security middleware and safe redirects (6.6), Datastar SDK
-parity (6.7), and the SVG catalog and markup helpers (6.8) are implemented.
+parity (6.7), the SVG catalog and markup helpers (6.8), and the test tracer and
+page checker (6.9) are implemented.
 Baked markup stays a separate future change.
 One optional change remains, waiting for its trigger:
 
@@ -768,26 +769,31 @@ Suggested change: `add-svg-catalog` (done), `add-markup-helpers` (done), then
 
 ### 6.9 Testing parity (P1)
 
-Status: partial. `testing` has a buffered client, cookie jar, redirect control,
-form and multipart encoding, HTML assertions, and an SSE parser. It runs against
-`httptest.NewServer`.
+Status: partial.
+`testing` has a buffered client, cookie jar, redirect control,
+form and multipart encoding, HTML assertions, an SSE parser, a test tracer, and
+a same-origin page checker.
+It runs against `httptest.NewServer`.
 
 Reference: `stario/testing/{client,tracer,pages,vtime,wire,load}.py`. Stario runs
 tests through the production protocol, exposes `TestTracer` span queries, checks
 every reachable page for 5xx, broken links, and duplicate ids, and provides a
 virtual-time event loop.
 
-Gap: stargo tests cannot assert spans, cannot crawl a page graph, cannot advance
-timers without sleeping, and do not exercise framing or compression because the
-client uses a real test server. The `httptest` choice is fine for handler tests;
-the missing pieces are the assertions and the wire-level option.
+Gap: stargo tests can now assert spans and crawl a page graph, but they cannot
+advance timers without sleeping, and they do not exercise framing or compression
+because the client uses a real test server.
+The `httptest` choice is fine for
+handler tests; the missing pieces are virtual time and the wire-level option.
 
 Scope a change would cover:
 
 - A test tracer that records finished spans and answers `Span`, `FindSpan`,
   `Events`, `HasEvent`, and `HasAttribute` queries, with a response-to-span link.
+  Done in `add-test-tracer`.
 - A page checker that follows local links, reports status problems, broken local
   links, and duplicate ids, and can also check parameterless GET routes.
+  Done in `add-page-checker`.
 - A virtual clock for tests of debounce, timeout, and sliding expiration, if it
   can be added without making the production clock injectable everywhere.
 - A wire-level client that feeds HTTP/1.1 bytes to the handler stack, only if
@@ -799,9 +805,10 @@ Depends on: a stable trace API (6.10 if links and lifecycle land first).
 Trigger: the first test that needs to prove a span attribute, the first UI with
 enough links that manual page checks miss a break, or a timer-heavy feature that
 makes real sleeps slow.
+The tracer and page checker wait no longer; virtual time
+and the wire client wait for their own triggers.
 
-Suggested change: `add-test-tracer`, `add-page-checker`,
-`add-virtual-time`, and `add-wire-test-client`.
+Suggested change: `add-virtual-time` and `add-wire-test-client` remain.
 
 ### 6.10 Telemetry parity (P2)
 
@@ -1026,7 +1033,9 @@ The parity work above adds missing surface. It must not regress these.
    with debug and Pro split out.
 8. `add-svg-catalog`, `add-markup-helpers` — done; inline SVG and common attribute helpers.
    Next `add-baked-markup` when a static page justifies a compiled template.
-9. `add-test-tracer`, `add-page-checker` — assertions and crawl coverage.
+9. `add-test-tracer`, `add-page-checker` — done; assertions and crawl coverage.
+   `add-virtual-time` and `add-wire-test-client` when a timer or framing test
+   needs them.
 10. `add-tty-tracer`, `add-sqlite-tracer`, `add-span-links` — local debugging.
 11. `add-server-config`, `add-json-codec` — deployment and transport plumbing.
 12. `add-live-files` — when uploads or generated files appear.

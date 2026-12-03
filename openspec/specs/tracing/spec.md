@@ -238,3 +238,53 @@ Tracing SHALL read the standard OpenTelemetry environment variables for the endp
 #### Scenario: Explicit option precedence
 - **WHEN** an explicit tracing option and an environment variable configure the same setting
 - **THEN** the explicit option wins
+
+### Requirement: Response trace context
+The framework SHALL write the active request span's W3C `traceparent` header on the response, and SHALL write `tracestate` when the span carries one.
+The header SHALL be present on matched, unmatched, and custom error responses.
+When tracing is disabled or no request span exists, the framework SHALL write no trace header.
+
+#### Scenario: Matched request
+- **WHEN** tracing is enabled and a matched handler responds
+- **THEN** the response carries the request span's trace id and span id in `traceparent`
+
+#### Scenario: Unmatched request
+- **WHEN** tracing is enabled and no route matches the request
+- **THEN** the unmatched request span's context is written to the response header
+
+#### Scenario: Existing header
+- **WHEN** middleware sets a `traceparent` response header before the handler runs
+- **THEN** the framework leaves that value in place
+
+#### Scenario: Tracing disabled
+- **WHEN** tracing is disabled and a request completes
+- **THEN** the response carries no `traceparent` header
+
+#### Scenario: Unsampled request
+- **WHEN** the sampler drops a request span
+- **THEN** the response carries a valid `traceparent` with the sampled flag clear and no span is exported
+
+### Requirement: In-process collector destination
+The tracer SHALL provide an in-process destination that records finished spans synchronously in memory, without a queue, writer goroutine, or file.
+The collector SHALL be safe for concurrent use, SHALL expose copied span records whose attribute maps and event slices callers cannot mutate, and SHALL support resetting and closing.
+Using the collector SHALL NOT change how other destinations write spans.
+
+#### Scenario: Synchronous recording
+- **WHEN** a span ends and an in-process collector is a destination
+- **THEN** the span record is available from the collector when `End` returns
+
+#### Scenario: Concurrent finishes
+- **WHEN** several request goroutines finish spans against the same collector
+- **THEN** every span is recorded once without a data race
+
+#### Scenario: Reset
+- **WHEN** a caller resets a collector
+- **THEN** later reads see no earlier spans while the tracer keeps working
+
+#### Scenario: Caller mutation
+- **WHEN** a caller changes an attribute map or event slice in a returned record
+- **THEN** a later read still returns the recorded values
+
+#### Scenario: Other destinations unchanged
+- **WHEN** a collector and an NDJSON destination are configured together
+- **THEN** both receive every finished span

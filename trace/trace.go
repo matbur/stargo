@@ -35,6 +35,7 @@ type target struct {
 
 type config struct {
 	targets       []target
+	collectors    []*Collector
 	otlp          *otlpConfig
 	sampler       Sampler
 	serviceName   string
@@ -76,6 +77,19 @@ func Stdout() Option {
 func Destination(w io.Writer) Option {
 	return func(c *config) {
 		c.targets = append(c.targets, target{destination: w})
+	}
+}
+
+// Collect adds an in-process collector that records finished spans
+// synchronously. It is intended for tests and for tools that need a stable
+// in-memory snapshot; production should use File, Stdout, Destination, or OTLP.
+//
+// A nil collector is ignored.
+func Collect(collector *Collector) Option {
+	return func(c *config) {
+		if collector != nil {
+			c.collectors = append(c.collectors, collector)
+		}
 	}
 }
 
@@ -145,7 +159,7 @@ func New(opts ...Option) *Tracer {
 	for _, opt := range opts {
 		opt(&cfg)
 	}
-	if len(cfg.targets) == 0 && cfg.otlp == nil {
+	if len(cfg.targets) == 0 && cfg.otlp == nil && len(cfg.collectors) == 0 {
 		cfg.targets = []target{{path: "trace.ndjson"}}
 	}
 	return buildTracer(cfg)
@@ -156,9 +170,12 @@ func buildTracer(cfg config) *Tracer {
 	if sampler == nil {
 		sampler = ParentBased(AlwaysOn())
 	}
-	tracer := &Tracer{sinks: make([]sink, 0, len(cfg.targets)+1), sampler: sampler}
+	tracer := &Tracer{sinks: make([]sink, 0, len(cfg.targets)+len(cfg.collectors)+1), sampler: sampler}
 	for _, destination := range cfg.targets {
 		tracer.sinks = append(tracer.sinks, newWriter(cfg, destination))
+	}
+	for _, collector := range cfg.collectors {
+		tracer.sinks = append(tracer.sinks, collector)
 	}
 	if cfg.otlp != nil {
 		tracer.sinks = append(tracer.sinks, newOTLPSink(*cfg.otlp, cfg, cfg.serviceName))
@@ -238,7 +255,7 @@ func FromEnv(opts ...Option) *Tracer {
 	for _, opt := range opts {
 		opt(&cfg)
 	}
-	if len(cfg.targets) == 0 && cfg.otlp == nil {
+	if len(cfg.targets) == 0 && cfg.otlp == nil && len(cfg.collectors) == 0 {
 		return nil
 	}
 	return buildTracer(cfg)

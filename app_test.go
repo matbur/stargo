@@ -522,6 +522,193 @@ func readSpans(t *testing.T, buffer *bytes.Buffer) []spanRecord {
 	return records
 }
 
+func TestResponseTraceparent(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name   string
+		setup  func(*stargo.App)
+		target string
+	}{
+		{
+			name: "matched",
+			setup: func(app *stargo.App) {
+				app.HandleFunc("/", func(c *stargo.Ctx) error {
+					return c.Text("ok")
+				})
+			},
+			target: "/",
+		},
+		{
+			name:   "unmatched",
+			setup:  func(*stargo.App) {},
+			target: "/missing",
+		},
+		{
+			name: "custom error handler",
+			setup: func(app *stargo.App) {
+				app.NotFound("/", func(c *stargo.Ctx) error {
+					return c.TextStatus(http.StatusNotFound, "missing")
+				})
+			},
+			target: "/missing",
+		},
+		{
+			name: "handler error",
+			setup: func(app *stargo.App) {
+				app.HandleFunc("GET /fail", func(c *stargo.Ctx) error {
+					return stargo.NewHTTPError(http.StatusBadGateway, "upstream")
+				})
+			},
+			target: "/fail",
+		},
+		{
+			name: "method not allowed",
+			setup: func(app *stargo.App) {
+				app.HandleFunc("POST /only", func(c *stargo.Ctx) error {
+					return c.NoContent()
+				})
+			},
+			target: "/only",
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			app, buffer := newTracingApp(t)
+			test.setup(app)
+			recorder := serve(app, http.MethodGet, test.target)
+			if err := app.Close(); err != nil {
+				t.Fatalf("Close() error = %v", err)
+			}
+
+			context, ok := trace.ExtractContext(
+				recorder.Header().Get("traceparent"),
+				recorder.Header().Get("tracestate"),
+			)
+			if !ok {
+				t.Fatalf("traceparent = %q, want a valid header", recorder.Header().Get("traceparent"))
+			}
+			var found bool
+			for _, record := range readSpans(t, buffer) {
+				if record.TraceID != context.TraceID.String() {
+					continue
+				}
+				spanID, err := uuid.Parse(record.SpanID)
+				if err == nil && bytes.Equal(spanID[8:], context.SpanID[8:]) {
+					found = true
+				}
+			}
+			if !found {
+				t.Fatalf("response trace context %+v matched no exported span", context)
+			}
+		})
+	}
+}
+
+func TestResponseTraceparentKeepsHandlerHeader(t *testing.T) {
+	t.Parallel()
+
+	const handlerHeader = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"
+
+	app, _ := newTracingApp(t)
+	app.HandleFunc("GET /custom", func(c *stargo.Ctx) error {
+		c.W.Header().Set("traceparent", handlerHeader)
+		return c.Text("ok")
+	})
+
+	recorder := serve(app, http.MethodGet, "/custom")
+	if got := recorder.Header().Get("traceparent"); got != handlerHeader {
+		t.Fatalf("traceparent = %q, want the handler value %q", got, handlerHeader)
+	}
+}
+
+func TestResponseTraceparentKeepsMiddlewareHeader(t *testing.T) {
+	t.Parallel()
+
+	const middlewareHeader = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"
+
+	app, _ := newTracingApp(t)
+	app.Use(func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("traceparent", middlewareHeader)
+			next.ServeHTTP(w, r)
+		})
+	})
+	app.HandleFunc("GET /custom", func(c *stargo.Ctx) error {
+		return c.Text("ok")
+	})
+
+	recorder := serve(app, http.MethodGet, "/custom")
+	if got := recorder.Header().Get("traceparent"); got != middlewareHeader {
+		t.Fatalf("traceparent = %q, want the middleware value %q", got, middlewareHeader)
+	}
+}
+
+func TestUnsampledResponseTraceparent(t *testing.T) {
+	t.Parallel()
+
+	buffer := &bytes.Buffer{}
+	tracer := trace.New(
+		trace.Destination(buffer),
+		trace.WithSampler(trace.AlwaysOff()),
+		trace.BatchSize(1),
+	)
+	app := stargo.New(stargo.WithTracer(tracer))
+	t.Cleanup(func() { _ = app.Close() })
+	app.HandleFunc("GET /quiet", func(c *stargo.Ctx) error {
+		return c.Text("ok")
+	})
+
+	recorder := serve(app, http.MethodGet, "/quiet")
+	if err := app.Close(); err != nil {
+		t.Fatalf("Close() error = %v", err)
+	}
+
+	context, ok := trace.ExtractContext(
+		recorder.Header().Get("traceparent"),
+		recorder.Header().Get("tracestate"),
+	)
+	if !ok {
+		t.Fatalf("traceparent = %q, want a propagatable header", recorder.Header().Get("traceparent"))
+	}
+	if context.Sampled {
+		t.Fatal("sampled flag is set on a trace the always-off sampler dropped")
+	}
+	if spans := readSpans(t, buffer); len(spans) != 0 {
+		t.Fatalf("unsampled trace exported spans: %+v", spans)
+	}
+}
+
+func TestNoResponseTraceparentWhenDisabled(t *testing.T) {
+	t.Parallel()
+
+	app := stargo.New(stargo.WithTracer(nil))
+	t.Cleanup(func() { _ = app.Close() })
+	app.HandleFunc("GET /", func(c *stargo.Ctx) error {
+		return c.Text("ok")
+	})
+	app.HandleFunc("POST /only", func(c *stargo.Ctx) error {
+		return c.NoContent()
+	})
+
+	for _, request := range []struct {
+		method string
+		target string
+	}{
+		{http.MethodGet, "/"},
+		{http.MethodGet, "/missing"},
+		{http.MethodGet, "/only"},
+	} {
+		recorder := serve(app, request.method, request.target)
+		if header := recorder.Header().Get("traceparent"); header != "" {
+			t.Fatalf("%s %s traceparent = %q, want no header", request.method, request.target, header)
+		}
+	}
+}
+
 func TestRequestSpan(t *testing.T) {
 	t.Parallel()
 

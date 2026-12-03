@@ -61,3 +61,28 @@ func TestMethodNotAllowedPage(t *testing.T) {
 		AssertHeader("Allow", "GET, HEAD").
 		AssertContains("<h1>Method not allowed</h1>", "Allowed methods: GET, HEAD.")
 }
+
+func TestPageSpan(t *testing.T) {
+	t.Parallel()
+
+	tracer := stargotest.NewTracer(t)
+	app := newApp(stargo.WithTracer(tracer.Tracer()))
+	t.Cleanup(func() { _ = app.Close() })
+
+	client := stargotest.NewClient(t, app)
+	response := client.Get("/")
+	response.AssertStatus(http.StatusOK)
+
+	span := tracer.SpanForResponse(response)
+	if span.Name != "GET /{$}" {
+		t.Fatalf("span name = %q, want GET /{$}", span.Name)
+	}
+	if !tracer.HasAttribute(span, "http.status", http.StatusOK) {
+		t.Fatalf("span attributes = %+v, want http.status=200", span.Attributes)
+	}
+
+	report := stargotest.NewPageChecker(t, client).CheckApp(app)
+	if !report.OK() {
+		t.Fatalf("page check = %+v", report.Problems)
+	}
+}

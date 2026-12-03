@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+
+	"github.com/matbur/stargo/trace"
 )
 
 // maxBodyInFailure is how much of a response body a failure message includes.
@@ -27,6 +29,14 @@ type Response struct {
 // Text returns the body as a string.
 func (r *Response) Text() string {
 	return string(r.Body)
+}
+
+// SpanContext parses the response traceparent and tracestate headers.
+//
+// It reports false when the traceparent header is absent or invalid, which is
+// normal when tracing is disabled.
+func (r *Response) SpanContext() (trace.SpanContext, bool) {
+	return trace.ExtractContext(r.Header.Get("traceparent"), r.Header.Get("tracestate"))
 }
 
 // DecodeJSON decodes the body into value.
