@@ -49,7 +49,7 @@ func Mint() Identity {
 }
 
 // ForPage returns the identity from the query string when all three values
-// are present, otherwise a freshly minted one.
+// are present and the color is a hex color, otherwise a freshly minted one.
 func ForPage(r *http.Request) Identity {
 	if identity := FromQuery(r); identity != nil {
 		return *identity
@@ -99,8 +99,37 @@ func (i Identity) Signals() map[string]any {
 	}
 }
 
+// SafeColor returns color when it is a CSS hex color, otherwise fallback.
+//
+// Identity colors arrive from query strings and browser signals, so the demo
+// accepts only the hex forms it mints or a caller explicitly supplies.
+func SafeColor(color, fallback string) string {
+	if isHexColor(color) {
+		return color
+	}
+	return fallback
+}
+
+func isHexColor(color string) bool {
+	switch len(color) {
+	case 4, 5, 7, 9:
+	default:
+		return false
+	}
+	if color[0] != '#' {
+		return false
+	}
+	for i := 1; i < len(color); i++ {
+		c := color[i]
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') && (c < 'A' || c > 'F') {
+			return false
+		}
+	}
+	return true
+}
+
 func (i Identity) complete() bool {
-	return i.UserID != "" && i.Username != "" && i.Color != ""
+	return i.UserID != "" && i.Username != "" && isHexColor(i.Color)
 }
 
 func signalString(payload map[string]any, key string) string {

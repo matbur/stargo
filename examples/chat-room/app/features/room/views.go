@@ -12,12 +12,28 @@ import (
 	ds "github.com/matbur/stargo/datastar"
 	"github.com/matbur/stargo/examples/chat-room/app/common"
 	"github.com/matbur/stargo/examples/chat-room/app/routes"
+	"github.com/matbur/stargo/markup"
+	svg "github.com/matbur/stargo/svg"
 )
 
 // LiveSelector identifies the element replaced by every live patch.
 const LiveSelector = "#room-live"
 
-const sendIcon = `<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14.536 21.686a.5.5 0 0 0 .937-.024l6.5-19a.496.496 0 0 0-.635-.635l-19 6.5a.5.5 0 0 0-.024.937l7.93 3.18a2 2 0 0 1 1.112 1.11z"/><path d="m21.854 2.147-10.94 10.939"/></svg>`
+func sendIcon() g.Node {
+	return svg.Svg(
+		svg.Xmlns("http://www.w3.org/2000/svg"),
+		svg.Width("20"),
+		svg.Height("20"),
+		svg.ViewBox("0 0 24 24"),
+		svg.Fill("none"),
+		svg.Stroke("currentColor"),
+		svg.StrokeWidth("2"),
+		svg.StrokeLinecap("round"),
+		svg.StrokeLinejoin("round"),
+		svg.Path(svg.D("M14.536 21.686a.5.5 0 0 0 .937-.024l6.5-19a.496.496 0 0 0-.635-.635l-19 6.5a.5.5 0 0 0-.024.937l7.93 3.18a2 2 0 0 1 1.112 1.11z")),
+		svg.Path(svg.D("m21.854 2.147-10.94 10.939")),
+	)
+}
 
 // LiveView is the patch target for SSE. It excludes the page shell that owns
 // the live connection, so patches never restart it.
@@ -71,19 +87,14 @@ func signalsAttribute(identity common.Identity) g.Node {
 }
 
 func messageView(message Message, currentUserID string) g.Node {
-	class := "message"
-	if message.UserID == currentUserID {
-		class += " own"
-	}
-
 	return h.Div(
-		g.Attr("data-msg-id", message.ID),
-		g.Attr("class", class),
+		markup.Data(map[string]string{"msg-id": message.ID}),
+		markup.Classes("message", markup.If("own", message.UserID == currentUserID)),
 		h.Div(
 			g.Attr("class", "message-header"),
 			h.Span(
 				g.Attr("class", "username"),
-				g.Attr("style", "color: "+message.Color),
+				markup.Styles(map[string]string{"color": common.SafeColor(message.Color, "#000")}),
 				g.Text(message.Username),
 			),
 			h.Span(
@@ -96,11 +107,6 @@ func messageView(message Message, currentUserID string) g.Node {
 }
 
 func messagesView(currentUserID string, messages []Message) g.Node {
-	class := "messages"
-	if len(messages) == 0 {
-		class += " empty"
-	}
-
 	children := make([]g.Node, 0, len(messages)+1)
 	if len(messages) == 0 {
 		children = append(children, h.Div(
@@ -117,7 +123,11 @@ func messagesView(currentUserID string, messages []Message) g.Node {
 		children = append(children, messageView(message, currentUserID))
 	}
 
-	return h.Div(g.Attr("id", "messages"), g.Attr("class", class), g.Group(children))
+	return h.Div(
+		g.Attr("id", "messages"),
+		markup.Classes("messages", markup.If("empty", len(messages) == 0)),
+		g.Group(children),
+	)
 }
 
 func typingText(typingUsers []User) string {
@@ -141,11 +151,10 @@ func typingIndicatorView(currentUserID string, users []User) g.Node {
 		}
 	}
 
-	class := "typing-indicator"
-	if len(typingUsers) == 0 {
-		class += " hidden"
+	children := []g.Node{
+		g.Attr("id", "typing"),
+		markup.Classes("typing-indicator", markup.If("hidden", len(typingUsers) == 0)),
 	}
-	children := []g.Node{g.Attr("id", "typing"), g.Attr("class", class)}
 	if text := typingText(typingUsers); text != "" {
 		children = append(children,
 			h.Span(g.Attr("class", "typing-text"), g.Text(text)),
@@ -180,15 +189,15 @@ func onlineUsersView(users []User) g.Node {
 			initial = strings.ToUpper(string(name[0]))
 		}
 		avatars = append(avatars, h.Span(
-			g.Attr("class", "avatar"),
+			markup.Classes("avatar"),
 			g.Attr("title", user.Username),
-			g.Attr("style", "background-color: "+user.Color),
+			markup.Styles(map[string]string{"background-color": common.SafeColor(user.Color, "#000")}),
 			g.Text(initial),
 		))
 	}
 	if len(users) > 8 {
 		avatars = append(avatars, h.Span(
-			g.Attr("class", "avatar more"),
+			markup.Classes("avatar", "more"),
 			g.Text(fmt.Sprintf("+%d", len(users)-8)),
 		))
 	}
@@ -221,9 +230,14 @@ func inputFormView(roomID string) g.Node {
 		h.Button(
 			g.Attr("type", "button"),
 			g.Attr("class", "send-button"),
+			markup.Aria(map[string]string{"label": "Send"}),
 			ds.Attr("disabled", "!$message"),
 			ds.On("click", click),
-			h.Span(g.Attr("class", "send-icon"), g.Raw(sendIcon)),
+			h.Span(
+				g.Attr("class", "send-icon"),
+				markup.Aria(map[string]string{"hidden": "true"}),
+				sendIcon(),
+			),
 		),
 	)
 }

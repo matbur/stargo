@@ -459,6 +459,102 @@ expression. Expressions stay trusted input; `Literal` is for data:
 expr := "$tags = $tags.filter(t => t !== " + ds.Literal(userInput))
 ```
 
+## Inline SVG
+
+`svg` builds inline SVG as gomponents nodes, so an icon drops into a page without raw markup:
+
+```go
+import svg "github.com/matbur/stargo/svg"
+
+h.Span(
+	g.Attr("class", "send-icon"),
+	svg.Svg(
+		svg.Xmlns("http://www.w3.org/2000/svg"),
+		svg.Width("20"),
+		svg.Height("20"),
+		svg.ViewBox("0 0 24 24"),
+		svg.Fill("none"),
+		svg.Stroke("currentColor"),
+		svg.StrokeWidth("2"),
+		svg.StrokeLinecap("round"),
+		svg.StrokeLinejoin("round"),
+		svg.Path(svg.D("M0 0L24 24")),
+	),
+)
+```
+
+The catalog covers the structure, shape, text, gradient, clip, mask, and pattern elements the examples use: `Svg`, `G`, `Defs`, `Symbol`, `Use`, `ClipPath`, `Mask`, `Pattern`, `LinearGradient`, `RadialGradient`, `Stop`, `Path`, `Circle`, `Rect`, `Line`, `Polyline`, `Polygon`, `Text`, `Title`, and `Desc`.
+It is not full SVG coverage; animation, filters, and SVG 2 mesh and hatch elements stay out until an example needs them.
+
+Attribute helpers keep the casing the SVG specification requires.
+`ViewBox` renders `viewBox` and `StrokeWidth` renders `stroke-width`.
+`Href` renders the modern `href` attribute; use `svg.Attr("xlink:href", ...)` only for legacy consumers.
+Use `svg.Attr` for anything outside the catalog, including `preserveAspectRatio`, `gradientUnits`, `patternUnits`, and `clipPathUnits`:
+
+```go
+svg.Attr("stroke-dasharray", "1 2")
+```
+
+Element and attribute names are trusted programmer input.
+Attribute values and text are escaped by gomponents, and raw markup stays explicit through `g.Raw`.
+Escaping prevents attribute breakout; it does not make a URL, event-handler, or style value safe, so keep those values trusted.
+`svg.Attr` validates its name and panics on an empty name, invalid UTF-8, whitespace, control characters, or characters that could break out of the attribute position.
+
+Elements render with explicit closing tags, so an empty path is `<path></path>`.
+That form is valid SVG both in an HTML document and in a standalone SVG document.
+
+## Markup helpers
+
+`markup` builds common attributes that would otherwise be hand-written strings:
+
+```go
+import "github.com/matbur/stargo/markup"
+
+h.Div(
+	markup.Classes("message", markup.If("own", isOwn)),
+	markup.Styles(map[string]string{"color": color}),
+	markup.Data(map[string]string{"message-id": id}),
+	markup.Aria(map[string]string{"hidden": "false"}),
+)
+```
+
+`Classes` accepts strings, string slices, `map[string]bool`, `Class` values from `If`, and `nil`.
+Strings and slices keep argument order, map entries render in sorted key order, and a `Class` renders only when its condition is true.
+Empty tokens are skipped, duplicate tokens are kept, and any other value type panics.
+
+`Styles` renders `property:value;` pairs in sorted property order.
+A property name cannot be empty, start with `@`, or contain `:`, `;`, `{`, `}`, `\`, `/*`, `*/`, quotes, parentheses, brackets, or whitespace.
+A value cannot contain `;`, `{`, `}`, `\`, `/*`, or `*/`, and its quotes, parentheses, and brackets must be balanced.
+The helper panics on a shape that could end the declaration or start another declaration or comment.
+Semicolon-containing values such as base64 data URIs are rejected; the helper trades full CSS coverage for a small, literal validator.
+Style values are escaped by gomponents, but validate untrusted values before passing them because an invalid shape panics.
+
+`Aria` and `Data` render `aria-*` and `data-*` attributes in sorted name order.
+Names are suffixes, so `Data(map[string]string{"user-id": id})` renders `data-user-id`.
+Names are validated with `ValidateAttributeName`, values are escaped, and an empty value renders an empty attribute.
+
+```go
+if err := markup.ValidateAttributeName("data-user-id"); err != nil {
+	// The name is unsafe for an attribute position.
+}
+```
+
+`Comment` renders a trusted HTML comment with a safe default:
+
+```go
+markup.Comment("build 42") // <!--build 42-->
+```
+
+The safe default encodes `-` as `&#45;` and `>` as `&gt;`, so the comment content cannot contain `--` or close the comment early.
+Invalid UTF-8 bytes and NUL become U+FFFD.
+HTML parsers do not decode entities inside comments, so the text reads back with those entities.
+Use `g.Raw` only when you control the exact bytes and have validated them.
+
+Attribute names, CSS property names, class tokens, and comment content are trusted programmer input.
+Values are escaped by gomponents, and raw markup stays explicit.
+Validate untrusted style values against the documented shape before passing them, because `Styles` panics on an invalid shape.
+These helpers do not parse CSS, merge utility classes, sanitize HTML or CSS, or compile templates.
+
 ## Lifecycle
 
 `ListenAndServe` owns start and shutdown. On `SIGINT` or `SIGTERM` it:

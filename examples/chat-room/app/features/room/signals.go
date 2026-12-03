@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/matbur/stargo/examples/chat-room/app/common"
 	"github.com/matbur/stargo/signals"
 )
 
@@ -24,7 +25,7 @@ func ReadSignals(r *http.Request) (Signals, error) {
 	return Signals{
 		UserID:   signalString(payload, "user_id"),
 		Username: signalString(payload, "username"),
-		Color:    signalString(payload, "color"),
+		Color:    common.SafeColor(signalString(payload, "color"), "#000"),
 		Message:  signalString(payload, "message"),
 	}, nil
 }

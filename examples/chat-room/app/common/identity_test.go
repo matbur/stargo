@@ -53,6 +53,45 @@ func TestForPageMintsWhenQueryIncomplete(t *testing.T) {
 	}
 }
 
+func TestForPageRejectsUnsafeColor(t *testing.T) {
+	t.Parallel()
+
+	request := httptest.NewRequest(http.MethodGet,
+		"/?user_id=abc12345&username=HappyFox&color=red%3Bposition%3Afixed", nil)
+	got := common.ForPage(request)
+	if got.UserID == "abc12345" {
+		t.Fatalf("ForPage() = %+v, want a fresh identity for an unsafe color", got)
+	}
+}
+
+func TestSafeColor(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		color    string
+		fallback string
+		want     string
+	}{
+		{"#000", "#fff", "#000"},
+		{"#e74c3c", "#fff", "#e74c3c"},
+		{"#abcd", "#fff", "#abcd"},
+		{"#aabbccdd", "#fff", "#aabbccdd"},
+		{"red", "#fff", "#fff"},
+		{"", "#fff", "#fff"},
+		{"#12345", "#fff", "#fff"},
+		{"#gggggg", "#fff", "#fff"},
+		{"#fff;position:fixed", "#fff", "#fff"},
+		{"#fff\n", "#fff", "#fff"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.color, func(t *testing.T) {
+			if got := common.SafeColor(tt.color, tt.fallback); got != tt.want {
+				t.Fatalf("SafeColor(%q, %q) = %q, want %q", tt.color, tt.fallback, got, tt.want)
+			}
+		})
+	}
+}
+
 func TestFromSignals(t *testing.T) {
 	t.Parallel()
 

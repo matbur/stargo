@@ -135,6 +135,55 @@ func TestOnlineUsersAvatars(t *testing.T) {
 	}
 }
 
+func TestHelperMarkupInView(t *testing.T) {
+	t.Parallel()
+
+	timestamp := time.Date(2026, 1, 2, 15, 4, 5, 0, time.Local).UnixMilli()
+	messages := []Message{
+		{ID: "m1", UserID: "u1", Username: "HappyFox", Color: "#111", Text: "hello", Timestamp: timestamp},
+	}
+	html := stargotest.Render(t, LiveView(Room{ID: "design", Title: "Design"}, "u1", messages, nil))
+
+	for _, want := range []string{
+		`<svg xmlns="http://www.w3.org/2000/svg"`,
+		`<path d="M14.536`,
+		`aria-hidden="true"`,
+		`aria-label="Send"`,
+		`class="message own"`,
+		`style="color:#111;"`,
+		`data-msg-id="m1"`,
+	} {
+		if !strings.Contains(html, want) {
+			t.Fatalf("helper markup missing %q: %s", want, html)
+		}
+	}
+}
+
+func TestViewSanitizesUnsafeColor(t *testing.T) {
+	t.Parallel()
+
+	timestamp := time.Date(2026, 1, 2, 15, 4, 5, 0, time.Local).UnixMilli()
+	messages := []Message{
+		{ID: "m1", UserID: "u1", Username: "HappyFox", Color: "red;position:fixed", Text: "hello", Timestamp: timestamp},
+	}
+	users := []User{
+		{ID: "u1", RoomID: "design", Username: "HappyFox", Color: "red;position:fixed"},
+	}
+	html := stargotest.Render(t, LiveView(Room{ID: "design", Title: "Design"}, "u1", messages, users))
+
+	if strings.Contains(html, "position:fixed") {
+		t.Fatalf("unsafe color reached the output: %s", html)
+	}
+	for _, want := range []string{
+		`style="color:#000;"`,
+		`style="background-color:#000;"`,
+	} {
+		if !strings.Contains(html, want) {
+			t.Fatalf("sanitized color missing %q: %s", want, html)
+		}
+	}
+}
+
 func TestViewCarriesSignalsAndLiveInit(t *testing.T) {
 	t.Parallel()
 

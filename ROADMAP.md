@@ -4,8 +4,9 @@ Status: sections 1–4, 5.1–5.6, relay replay, cross-process transports, and
 durable relay history (5.5), the durable session store and user store (5.4),
 whole-response compression (6.1), streaming responses (6.2), the request policy
 (6.3), scoped middleware and custom error handlers (6.4), host routing and named
-route values (6.5), and security middleware and safe redirects (6.6) are
-implemented.
+route values (6.5), security middleware and safe redirects (6.6), Datastar SDK
+parity (6.7), and the SVG catalog and markup helpers (6.8) are implemented.
+Baked markup stays a separate future change.
 One optional change remains, waiting for its trigger:
 
 - `add-redis-relay-transport` — at-least-once external adapter (also NATS or
@@ -728,38 +729,41 @@ Suggested change: `add-datastar-debug-inspector`, then
 
 ### 6.8 Markup helper parity (P1)
 
-Status: different foundation. Stargo renders HTML with gomponents and does not
-ship its own tag catalog, attribute helpers, or template compiler.
+Status: partial.
+The SVG catalog is implemented in `add-svg-catalog`, and the class, style, ARIA, data, comment, and attribute-name helpers are implemented in `add-markup-helpers`.
+Baked markup remains.
 
 Reference: `stario/markup/{svg,attributes,baked,slots,types}.py`. Stario ships an
 SVG catalog, `classes`, `styles`, `aria`, `data`, `Comment`, attribute-key and
 CSS validation, and `baked` static templates with slots.
 
-Gap: gomponents covers standard HTML and basic attributes. It has no SVG
-catalog, no class/style/ARIA/static-data helpers, no safe comment constructor,
-and no precompiled static template path. The last one matters for pages whose
-markup is mostly constant.
+Current state: `svg` provides typed constructors for the structure, shape,
+text, gradient, clip, mask, and pattern elements the examples use, with
+SVG-correct attribute casing, gomponents escaping, and a validated `svg.Attr`
+escape hatch.
+`markup` provides `Classes`, `Styles`, `Aria`, `Data`, `Comment`, and
+`ValidateAttributeName`, with deterministic ordering, CSS and name validation,
+and a safe comment default.
+The chat-room send icon, message classes, inline colors, message data
+attribute, and icon ARIA state now render through these packages instead of raw
+markup.
 
-Scope a change would cover:
+Remaining gap: gomponents covers standard HTML and basic attributes, and the
+helpers cover the common attribute shapes. Stargo has no precompiled static
+template path, which matters for pages whose markup is mostly constant.
 
-- An SVG catalog in the same style gomponents uses for HTML, with the SVG
-  elements the examples need.
-- `classes`, `styles`, `aria`, and `data` helpers that render valid attribute
-  values and reject values that could escape their declaration.
-- `Comment` for trusted HTML comments, with a safe default.
-- Attribute-key validation at render time, matching the gomponents trust model
-  without accepting user-controlled names.
-- `baked`-style compilation and slots as a separate change; do not mix it with
-  helper parity.
-- Tests for escaping, invalid CSS, invalid attribute names, SVG rendering, and
-  a baked template with and without slots.
+Scope the remaining change would cover:
+
+- `baked`-style compilation and slots with and without parameters.
+- Tests for a baked template with and without slots.
+- Documentation of the compiled template path and its trust boundary.
 
 Depends on: nothing. Keep gomponents as the renderer; do not fork it.
 
-Trigger: the first inline SVG asset, or a static page that repeats enough
-markup to justify a compiled template.
+Trigger: a static page that repeats enough markup to justify a compiled template.
+The inline SVG and helper triggers shipped; the static-page trigger still waits.
 
-Suggested change: `add-svg-catalog`, `add-markup-helpers`, then
+Suggested change: `add-svg-catalog` (done), `add-markup-helpers` (done), then
 `add-baked-markup`.
 
 ### 6.9 Testing parity (P1)
@@ -1020,7 +1024,8 @@ The parity work above adds missing surface. It must not regress these.
    and shared target validation.
 7. `add-datastar-parity` — done for the helper surface; live-page ergonomics,
    with debug and Pro split out.
-8. `add-svg-catalog`, `add-markup-helpers` — first inline SVG or static page.
+8. `add-svg-catalog`, `add-markup-helpers` — done; inline SVG and common attribute helpers.
+   Next `add-baked-markup` when a static page justifies a compiled template.
 9. `add-test-tracer`, `add-page-checker` — assertions and crawl coverage.
 10. `add-tty-tracer`, `add-sqlite-tracer`, `add-span-links` — local debugging.
 11. `add-server-config`, `add-json-codec` — deployment and transport plumbing.
