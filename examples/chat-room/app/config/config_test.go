@@ -11,6 +11,7 @@ func TestDefaults(t *testing.T) {
 	t.Setenv("CHAT_ADDR", "")
 	t.Setenv("CHAT_HUB", "")
 	t.Setenv("CHAT_HUB_URL", "")
+	t.Setenv("CHAT_RELAY_SCOPE", "")
 
 	got := config.FromEnv()
 	if got.DBPath != config.DefaultDBPath {
@@ -22,6 +23,23 @@ func TestDefaults(t *testing.T) {
 	if got.Hub || got.HubURL != "" {
 		t.Fatalf("cluster config = %+v, want disabled", got)
 	}
+	if got.RelayScope != "local" {
+		t.Fatalf("RelayScope = %q, want local", got.RelayScope)
+	}
+}
+
+func TestRelayScopeDefaults(t *testing.T) {
+	t.Setenv("CHAT_RELAY_SCOPE", "")
+	t.Setenv("CHAT_HUB", "1")
+	if got := config.FromEnv().RelayScope; got != "hub" {
+		t.Fatalf("hub RelayScope = %q, want hub", got)
+	}
+
+	t.Setenv("CHAT_HUB", "")
+	t.Setenv("CHAT_HUB_URL", "http://localhost:8080/relay")
+	if got := config.FromEnv().RelayScope; got != "node" {
+		t.Fatalf("node RelayScope = %q, want node", got)
+	}
 }
 
 func TestOverrides(t *testing.T) {
@@ -29,6 +47,7 @@ func TestOverrides(t *testing.T) {
 	t.Setenv("CHAT_ADDR", ":9090")
 	t.Setenv("CHAT_HUB", "1")
 	t.Setenv("CHAT_HUB_URL", " http://localhost:8080/relay ")
+	t.Setenv("CHAT_RELAY_SCOPE", "custom")
 
 	got := config.FromEnv()
 	if got.DBPath != "/tmp/chat.db" {
@@ -42,5 +61,8 @@ func TestOverrides(t *testing.T) {
 	}
 	if got.HubURL != "http://localhost:8080/relay" {
 		t.Fatalf("HubURL = %q", got.HubURL)
+	}
+	if got.RelayScope != "custom" {
+		t.Fatalf("RelayScope = %q, want custom", got.RelayScope)
 	}
 }

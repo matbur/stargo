@@ -48,8 +48,10 @@ func (e Event[T]) ID() string {
 type RelayOption func(*relayConfig)
 
 type relayConfig struct {
-	history int
-	origin  string
+	history  int
+	origin   string
+	store    HistoryStore
+	hasStore bool
 }
 
 // WithHistory retains the newest size published events for replay. A size of
@@ -84,6 +86,7 @@ type Relay[T any] struct {
 
 	transport       Transport[T]
 	origin          string
+	store           HistoryStore
 	out             chan Event[T]
 	transportCtx    context.Context
 	transportCancel context.CancelFunc
@@ -92,11 +95,27 @@ type Relay[T any] struct {
 	closeErr        error
 	wg              sync.WaitGroup
 	droppedOut      atomic.Uint64
+	historyFailures atomic.Uint64
+	historyMu       sync.Mutex
+	historyErr      error
 }
 
 // New returns an empty process-local relay.
+//
+// New panics when a persistent history store cannot load its records. Use Open
+// to handle that error.
 func New[T any](opts ...RelayOption) *Relay[T] {
-	return newRelay[T](nil, opts)
+	relay, err := Open[T](context.Background(), opts...)
+	if err != nil {
+		panic("relay: " + err.Error())
+	}
+	return relay
+}
+
+// Open returns a process-local relay and reports a persistent history load
+// failure.
+func Open[T any](ctx context.Context, opts ...RelayOption) (*Relay[T], error) {
+	return openRelay[T](ctx, nil, opts)
 }
 
 // NewWithTransport returns a relay that forwards its publications through
@@ -104,28 +123,53 @@ func New[T any](opts ...RelayOption) *Relay[T] {
 //
 // The transport is closed by Close. A relay with a transport and no
 // WithOrigin option generates a random origin, used to drop its own echoed
-// events.
+// events. NewWithTransport panics when a persistent history store cannot load
+// its records; use OpenWithTransport to handle that error.
 func NewWithTransport[T any](transport Transport[T], opts ...RelayOption) *Relay[T] {
+	relay, err := OpenWithTransport[T](context.Background(), transport, opts...)
+	if err != nil {
+		panic("relay: " + err.Error())
+	}
+	return relay
+}
+
+// OpenWithTransport returns a relay with a transport and reports a persistent
+// history load failure.
+func OpenWithTransport[T any](ctx context.Context, transport Transport[T], opts ...RelayOption) (*Relay[T], error) {
 	if transport == nil {
 		panic("relay: nil transport")
 	}
-	return newRelay(transport, opts)
+	return openRelay[T](ctx, transport, opts)
 }
 
-func newRelay[T any](transport Transport[T], opts []RelayOption) *Relay[T] {
+func openRelay[T any](ctx context.Context, transport Transport[T], opts []RelayOption) (*Relay[T], error) {
 	config := relayConfig{}
 	for _, opt := range opts {
 		if opt != nil {
 			opt(&config)
 		}
 	}
+	if config.hasStore && config.store == nil {
+		return nil, errors.New("relay: persistent history store is nil")
+	}
+	if config.hasStore && config.history <= 0 {
+		return nil, errors.New("relay: persistent history requires a positive WithHistory size")
+	}
 	relay := &Relay[T]{
 		subs:      make(map[*Subscription[T]]struct{}),
 		transport: transport,
 		origin:    config.origin,
+		store:     config.store,
 	}
 	if config.history > 0 {
 		relay.ring = make([]Event[T], config.history)
+	}
+	if relay.store != nil {
+		events, err := loadHistory[T](ctx, relay.store, config.history)
+		if err != nil {
+			return nil, err
+		}
+		relay.loadLocked(events)
 	}
 	if transport != nil {
 		if relay.origin == "" {
@@ -138,7 +182,23 @@ func newRelay[T any](transport Transport[T], opts []RelayOption) *Relay[T] {
 		go relay.forward()
 		go relay.receive()
 	}
-	return relay
+	return relay, nil
+}
+
+// loadLocked fills the ring from events that are already decoded and in
+// publication order. It runs before any publication is accepted.
+func (r *Relay[T]) loadLocked(events []Event[T]) {
+	for _, event := range events {
+		r.seq = event.Cursor
+		if len(r.ring) == 0 {
+			continue
+		}
+		r.ring[r.head] = event
+		r.head = (r.head + 1) % len(r.ring)
+		if r.count < len(r.ring) {
+			r.count++
+		}
+	}
 }
 
 // Origin returns the origin stamped on events this relay publishes. It is
@@ -189,6 +249,9 @@ func (r *Relay[T]) publish(subject string, value T, origin string, forward bool)
 	}
 	r.mu.Unlock()
 
+	if r.store != nil {
+		r.persist(event)
+	}
 	for _, sub := range subs {
 		sub.deliver(event)
 	}

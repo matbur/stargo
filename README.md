@@ -134,6 +134,9 @@ Relay rules:
   fanout. `relay.NewWithTransport` adds a transport, described below.
 - With `relay.WithHistory(n)` the relay retains the newest `n` events, and
   `relay.SubscribeFrom` replays the matching ones published after a cursor.
+- `relay.WithPersistentHistory(store)` makes that window durable. The relay
+  reloads it at construction, continues cursors after the newest stored event,
+  and appends every local or injected event.
 
 ### Resuming a stream
 
@@ -165,11 +168,55 @@ for {
 ```
 
 Replay is at most once per subscription and in publication order; live values
-still coalesce per subject. History is bounded and in memory, so a restart or a
-cursor older than the retained window returns `ErrHistoryEvicted`; the handler
-then renders the full state instead of silently patching a truncated gap.
-Patches must stay idempotent, because a replayed value can be followed by a live
-value for the same subject.
+still coalesce per subject. History is bounded, so a cursor older than the
+retained window returns `ErrHistoryEvicted`; the handler then renders the full
+state instead of silently patching a truncated gap. Patches must stay
+idempotent, because a replayed value can be followed by a live value for the
+same subject.
+
+### Durable history
+
+`relay.SQLHistoryStore` keeps the window in a SQL table through
+`database/sql`, so a restart does not reset cursors or force every browser to
+render from scratch. Append the option to the normal relay options:
+
+```go
+store, err := relay.NewSQLHistoryStore(database,
+	relay.WithSQLHistoryScope("hub"),
+)
+if err != nil {
+	return err
+}
+if err := store.EnsureSchema(ctx); err != nil {
+	return err
+}
+hub, err := relay.Open[struct{}](ctx,
+	relay.WithHistory(256),
+	relay.WithPersistentHistory(store),
+)
+if err != nil {
+	return err
+}
+defer hub.Close()
+```
+
+Durable history rules:
+
+- `WithPersistentHistory` requires `WithHistory(n)` with `n > 0`; the size is
+  both the in-memory ring and the store's retention bound.
+- Construction loads the retained records and continues the cursor sequence.
+  A cursor inside the stored window replays; one older than it still returns
+  `ErrHistoryEvicted`. A load failure aborts `Open` instead of starting with a
+  truncated window.
+- Every local and injected event is appended with its local cursor. The append
+  happens outside the relay lock; a store failure increments
+  `HistoryFailures()` and is available from `HistoryError()` without stopping
+  delivery.
+- The SQL store supports SQLite and Postgres placeholders and column types,
+  and a configurable table. Rows carry a scope, so a hub and its nodes can share
+  one table with distinct scope names without mixing cursor sequences.
+- `New` and `NewWithTransport` panic on a load failure. Use `relay.Open` or
+  `relay.OpenWithTransport` when the store can fail.
 
 ## Cross-process relay
 
@@ -1344,9 +1391,10 @@ limiting; `accounts` stores users and issues reset tokens, while the
 application sends the message and throttles attempts. `session`, `auth`,
 `csrf`, and `security` cover server-side sessions, a login gate, token checks,
 and baseline security headers with a same-origin gate.
-The relay ships an HTTP transport, so publishes can cross processes, but it
-still has no durable replay and no Redis, NATS, or Postgres adapter; history is
-bounded and in memory. The tracer exports NDJSON locally and OTLP/HTTP to a
+The relay ships an HTTP transport and a SQL-backed durable history, so
+publishes cross processes and replay survives a restart. Redis, NATS, and
+Postgres event adapters remain optional; the SQL history table is not a
+transport. The tracer exports NDJSON locally and OTLP/HTTP to a
 collector; there is no OTLP/gRPC exporter. Whole responses and SSE streams
 compress with brotli, zstd, and gzip when the client accepts one. Static assets
 are served from a fixed index; there is no bundler, minifier, or dev watcher.

@@ -41,7 +41,7 @@ Live tests start the app on a real listener and read the event stream as lines.
 
 ```
 main.go                  config, database, relay, route registration, server
-app/config               CHAT_DB_PATH handling
+app/config               CHAT_DB_PATH, CHAT_ADDR, and relay scope handling
 app/db                   SQLite open, pool limits, schema application
 app/common               identity, page shell, embedded CSS, truncation
 app/routes               every route handle, as a leaf package
@@ -85,6 +85,13 @@ The schema is applied with idempotent `CREATE ... IF NOT EXISTS` statements at
 startup. Rooms, messages, and presence share one database. Each room keeps the
 newest 100 messages and renders them oldest first.
 
+The relay replay window also lives in that database, in
+`stargo_relay_history`. A restart reloads the newest 256 wake-up events and
+continues the cursor sequence, so a browser that reconnects with
+`Last-Event-ID` can still replay instead of rendering from scratch.
+`CHAT_RELAY_SCOPE` names the relay's rows; the default is `local`, or `hub` and
+`node` in cluster mode.
+
 Presence is process-local and best effort: it is deleted when a stream ends,
 but a crash can leave stale rows in a file database until the room is deleted or
 the process restarts.
@@ -113,8 +120,10 @@ one process wakes handlers on every process. The two variables are mutually
 exclusive.
 
 Delivery is live and at most once. A node that is disconnected misses events
-until it reconnects, and each process keeps its own in-memory replay history, so
-a browser reconnect resumes against the relay of the node it talks to.
+until it reconnects. Each process keeps its own durable replay history in the
+shared database, scoped by `CHAT_RELAY_SCOPE`, so a browser reconnect resumes
+against the relay of the node it talks to even after that node restarts. Set a
+distinct scope when several processes share one file.
 
 ## Notes
 

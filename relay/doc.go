@@ -17,7 +17,41 @@
 //
 // Replay is at most once per subscription and in publication order; a replayed
 // value can be followed by a live value for the same subject, so consumers
-// should apply full-fragment patches idempotently. History is in memory only.
+// should apply full-fragment patches idempotently.
+//
+// # Durable history
+//
+// By default history is in memory. WithPersistentHistory adds a HistoryStore, so
+// the retained window survives a restart and cursors continue after the newest
+// stored event:
+//
+//	store, err := relay.NewSQLHistoryStore(database,
+//		relay.WithSQLHistoryScope("hub"),
+//	)
+//	if err != nil {
+//		return err
+//	}
+//	if err := store.EnsureSchema(ctx); err != nil {
+//		return err
+//	}
+//	hub, err := relay.Open[struct{}](ctx,
+//		relay.WithHistory(256),
+//		relay.WithPersistentHistory(store),
+//	)
+//	if err != nil {
+//		return err
+//	}
+//	defer hub.Close()
+//
+// The store contract carries JSON-encoded values, so it stays independent of the
+// relay's value type. Every local and injected event is appended with its local
+// cursor; a failed append is counted in HistoryFailures and returned by
+// HistoryError without stopping delivery. Open and OpenWithTransport report a
+// load failure; New and NewWithTransport panic on it.
+//
+// SQLHistoryStore implements the contract over database/sql with SQLite and
+// Postgres dialects. Each row belongs to a scope, so a hub and its nodes can
+// share one table without mixing cursor sequences.
 //
 // # Transports
 //

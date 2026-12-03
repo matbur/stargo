@@ -17,6 +17,9 @@ type Config struct {
 	// HubURL is the relay hub this process publishes through. Empty means the
 	// relay stays process-local.
 	HubURL string
+	// RelayScope namespaces this process's durable relay history. Hub and node
+	// processes sharing one database must use distinct scopes.
+	RelayScope string
 }
 
 // DefaultDBPath is used when CHAT_DB_PATH is unset or empty.
@@ -30,11 +33,25 @@ const DefaultAddr = ":8080"
 // CHAT_HUB=1 mounts the relay hub at /relay/. CHAT_HUB_URL points a node at a
 // hub, such as http://localhost:8080/relay. Setting both is rejected by main.
 func FromEnv() Config {
+	hubURL := strings.TrimSpace(os.Getenv("CHAT_HUB_URL"))
+	hub := os.Getenv("CHAT_HUB") == "1"
 	return Config{
-		DBPath: valueOrDefault("CHAT_DB_PATH", DefaultDBPath),
-		Addr:   valueOrDefault("CHAT_ADDR", DefaultAddr),
-		Hub:    os.Getenv("CHAT_HUB") == "1",
-		HubURL: strings.TrimSpace(os.Getenv("CHAT_HUB_URL")),
+		DBPath:     valueOrDefault("CHAT_DB_PATH", DefaultDBPath),
+		Addr:       valueOrDefault("CHAT_ADDR", DefaultAddr),
+		Hub:        hub,
+		HubURL:     hubURL,
+		RelayScope: valueOrDefault("CHAT_RELAY_SCOPE", defaultRelayScope(hub, hubURL)),
+	}
+}
+
+func defaultRelayScope(hub bool, hubURL string) string {
+	switch {
+	case hub:
+		return "hub"
+	case hubURL != "":
+		return "node"
+	default:
+		return "local"
 	}
 }
 

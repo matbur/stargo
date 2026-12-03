@@ -3,6 +3,7 @@
 package main
 
 import (
+	"context"
 	"log"
 
 	"github.com/matbur/stargo"
@@ -21,16 +22,36 @@ func newApp(database *chatdb.DB, hub *relay.Relay[struct{}], opts ...stargo.Opti
 	return app
 }
 
-// newRelay keeps enough history for a reconnecting browser to catch up when it
-// was away only briefly. With a hub URL, the relay also carries events to and
-// from the hub process.
-func newRelay(cfg config.Config) *relay.Relay[struct{}] {
-	if cfg.HubURL == "" {
-		return relay.New[struct{}](relay.WithHistory(256))
+// relayHistorySize keeps enough events for a reconnecting browser to catch up
+// when it was away only briefly. It is also the retention bound of the SQLite
+// history table.
+const relayHistorySize = 256
+
+// newRelay keeps the replay window in the shared SQLite database, so a restart
+// does not force every browser to render from scratch. With a hub URL, the
+// relay also carries events to and from the hub process.
+func newRelay(ctx context.Context, cfg config.Config, database *chatdb.DB) (*relay.Relay[struct{}], error) {
+	store, err := relay.NewSQLHistoryStore(
+		database.DB,
+		relay.WithSQLHistoryScope(cfg.RelayScope),
+	)
+	if err != nil {
+		return nil, err
 	}
-	return relay.NewWithTransport[struct{}](
+	if err := store.EnsureSchema(ctx); err != nil {
+		return nil, err
+	}
+	opts := []relay.RelayOption{
+		relay.WithHistory(relayHistorySize),
+		relay.WithPersistentHistory(store),
+	}
+	if cfg.HubURL == "" {
+		return relay.Open[struct{}](ctx, opts...)
+	}
+	return relay.OpenWithTransport[struct{}](
+		ctx,
 		httptransport.NewClient[struct{}](cfg.HubURL),
-		relay.WithHistory(256),
+		opts...,
 	)
 }
 
@@ -50,7 +71,10 @@ func main() {
 		log.Fatal(err)
 	}
 
-	hub := newRelay(cfg)
+	hub, err := newRelay(context.Background(), cfg, database)
+	if err != nil {
+		log.Fatal(err)
+	}
 	defer func() { _ = hub.Close() }()
 
 	app := newApp(database, hub)

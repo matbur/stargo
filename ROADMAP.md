@@ -1,14 +1,13 @@
 # Stargo roadmap
 
-Status: sections 1–4, 5.1–5.6, relay replay and cross-process transports (5.5),
-the durable session store and user store (5.4), whole-response compression
-(6.1), streaming responses (6.2), the request policy (6.3), scoped middleware
-and custom error handlers (6.4), host routing and named route values (6.5), and
-security middleware and safe redirects (6.6) are implemented.
-Two optional changes remain, each waiting for
-its trigger:
+Status: sections 1–4, 5.1–5.6, relay replay, cross-process transports, and
+durable relay history (5.5), the durable session store and user store (5.4),
+whole-response compression (6.1), streaming responses (6.2), the request policy
+(6.3), scoped middleware and custom error handlers (6.4), host routing and named
+route values (6.5), and security middleware and safe redirects (6.6) are
+implemented.
+One optional change remains, waiting for its trigger:
 
-- `add-relay-durable-history` — relay history that survives a restart (5.5).
 - `add-redis-relay-transport` — at-least-once external adapter (also NATS or
   Postgres variants) behind the existing transport interface (5.5).
 
@@ -289,7 +288,7 @@ outlive a restart or support registration.
 ### 5.5 Replay and cross-process relay
 
 Status: replay implemented in `add-relay-replay`, transports in
-`add-relay-transports`. Durable history (`add-relay-durable-history`) and the
+`add-relay-transports`, and durable history in `add-relay-durable-history`. The
 optional Redis, NATS, and Postgres adapters (for example
 `add-redis-relay-transport`) remain.
 
@@ -310,13 +309,20 @@ event carries an origin, a relay drops its own echoed events, and
 `PublishFrom` relays another process's event without claiming it. `Close` stops
 both directions and closes the transport. `relay.MemoryTransport` fans out
 inside one process for tests, and `relay/httptransport` provides a dependency-free
-hub handler and client over JSON and SSE. The chat-room example runs as a hub
-plus nodes against one SQLite file.
+hub handler and client over JSON and SSE.
 
-Gap: there is no durable relay history, so a node that is disconnected misses
-live events until it reconnects, and a restart loses the replay window. Only the
-HTTP adapter ships; Redis Streams, NATS, and Postgres `LISTEN`/`NOTIFY` remain
-optional adapters behind the same interface.
+Durable history is implemented in `add-relay-durable-history`. The relay accepts
+a `HistoryStore`, reloads the retained window at construction, continues cursors
+after the newest stored event, and appends every local or injected event. Append
+failures are counted without stopping delivery. `relay.SQLHistoryStore` provides
+the `database/sql` adapter with SQLite and Postgres dialects, an idempotent
+schema, and per-relay scopes, so a hub and its nodes share one table. The
+chat-room example keeps its replay window in the same SQLite file.
+
+Gap: a node that is disconnected still misses live events until it reconnects,
+because transports remain live-only. Only the HTTP adapter ships; Redis Streams,
+NATS, and Postgres `LISTEN`/`NOTIFY` remain optional adapters behind the same
+interface.
 
 Scope a change would cover:
 
@@ -329,8 +335,7 @@ Scope a change would cover:
 - Ordering guarantees within a subject, and what is not guaranteed across
   subjects. (Done.)
 - A durable history so replay survives a restart, with a documented rule for a
-  cursor older than the stored window. Not started; see
-  `add-relay-durable-history`.
+  cursor older than the stored window. (Done in `add-relay-durable-history`.)
 - One change per external adapter behind the transport interface: Redis
   Streams (`add-redis-relay-transport`), NATS (`add-nats-relay-transport`), or
   Postgres `LISTEN`/`NOTIFY` (`add-postgres-relay-transport`). Only the interface
@@ -341,13 +346,12 @@ Durable replay needs a store choice, which is why the adapters are separate.
 
 Trigger: more than one app instance, or a client that must not miss patches
 after a long reconnect. A single-process example does not need either. The
-chat-room cluster mode covers the first trigger; the second still waits for a
-durable adapter or `add-relay-durable-history`.
+chat-room cluster mode covers the first trigger; durable history covers restarts,
+while a gap during a long disconnect still waits for a durable adapter.
 
 Suggested change: `add-relay-replay` (done), `add-relay-transports` (done),
-then `add-relay-durable-history` when replay must survive a restart, then one
-change per external adapter such as `add-redis-relay-transport` when a
-deployment needs at-least-once delivery.
+`add-relay-durable-history` (done), then one change per external adapter such as
+`add-redis-relay-transport` when a deployment needs at-least-once delivery.
 
 ### 5.6 Debug and filesystem helpers
 
@@ -1026,7 +1030,7 @@ The parity work above adds missing surface. It must not regress these.
 5. Optional items as needed (5.1–5.6 done)
 6. `add-user-store` — done; registration, password reset, and an account store
    (5.4)
-7. `add-relay-durable-history` — replay that survives a restart (5.5)
+7. `add-relay-durable-history` — done; replay that survives a restart (5.5)
 8. `add-redis-relay-transport`, `add-nats-relay-transport`,
    `add-postgres-relay-transport` — external adapters behind the transport
    interface, one per need (5.5)
