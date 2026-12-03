@@ -54,7 +54,7 @@ func TestSignalFilterPatternsPanic(t *testing.T) {
 
 	var filters signalFilters
 	filters.setInclude(`a\/b`)
-	if got, _ := filters.object(); got != `{'include':'a\\/b'}` {
+	if got, _ := filters.object(); got != `{'include':'a\x5c/b'}` {
 		t.Fatalf("escaped slash object() = %q", got)
 	}
 }

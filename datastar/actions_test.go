@@ -36,7 +36,7 @@ func TestActionPathQuoting(t *testing.T) {
 		want string
 	}{
 		{"quote", "/a'b", `@get('/a\'b')`},
-		{"backslash", `/a\b`, `@get('/a\\b')`},
+		{"backslash", `/a\b`, `@get('/a\x5cb')`},
 		{"newline", "/a\nb", `@get('/a\nb')`},
 		{"carriage return", "/a\rb", `@get('/a\rb')`},
 		{"line separator", "/a\u2028b", `@get('/a\u2028b')`},

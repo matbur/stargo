@@ -5,10 +5,9 @@ import (
 
 	g "maragu.dev/gomponents"
 	h "maragu.dev/gomponents/html"
-)
 
-// DatastarScript is the pinned Datastar browser bundle.
-const DatastarScript = "https://cdn.jsdelivr.net/gh/starfederation/datastar@v1.0.4/bundles/datastar.js"
+	ds "github.com/matbur/stargo/datastar"
+)
 
 //go:embed style.css
 var styleCSS string
@@ -22,7 +21,7 @@ func Page(body ...g.Node) g.Node {
 			h.Meta(h.Name("viewport"), h.Content("width=device-width, initial-scale=1")),
 			h.TitleEl(g.Text("Stario Chat")),
 			h.StyleEl(g.Raw(styleCSS)),
-			h.Script(h.Type("module"), h.Src(DatastarScript)),
+			ds.ModuleScript(),
 		),
 		h.Body(g.Group(body)),
 	))

@@ -12,6 +12,7 @@ type initConfig struct {
 	delay          time.Duration
 	hasDelay       bool
 	viewTransition bool
+	statements     []string
 }
 
 // WithInitDelay delays the initialization expression by d.
@@ -19,6 +20,14 @@ func WithInitDelay(d time.Duration) InitOption {
 	return func(c *initConfig) {
 		c.delay = d
 		c.hasDelay = true
+	}
+}
+
+// WithInitStatements appends statements that run after the first
+// initialization expression.
+func WithInitStatements(statements ...string) InitOption {
+	return func(c *initConfig) {
+		c.statements = append(c.statements, statements...)
 	}
 }
 
@@ -39,6 +48,7 @@ func (a Attributes) Init(expression string, opts ...InitOption) Attribute {
 	for _, opt := range opts {
 		opt(&cfg)
 	}
+	statements := append([]string{expression}, cfg.statements...)
 	modifiers := make([]string, 0, 2)
 	if cfg.hasDelay {
 		modifiers = append(modifiers, "delay."+milliseconds("init delay", cfg.delay))
@@ -50,7 +60,7 @@ func (a Attributes) Init(expression string, opts ...InitOption) Attribute {
 	if len(modifiers) > 0 {
 		suffix += "__" + strings.Join(modifiers, "__")
 	}
-	return a.named(suffix, expression)
+	return a.named(suffix, joinStatements(statements))
 }
 
 // BindOption configures one two-way binding.
@@ -139,14 +149,14 @@ func (a Attributes) Text(expression string) Attribute {
 }
 
 // Effect renders a data-effect attribute with the standard data- prefix.
-func Effect(expression string) Attribute {
-	return Default().Effect(expression)
+func Effect(expressions ...string) Attribute {
+	return Default().Effect(expressions...)
 }
 
-// Effect renders an attribute that runs an expression on initialization and
-// updates.
-func (a Attributes) Effect(expression string) Attribute {
-	return a.named("effect", expression)
+// Effect renders an attribute that runs one or more expressions on
+// initialization and updates. The expressions run in order, separated by `; `.
+func (a Attributes) Effect(expressions ...string) Attribute {
+	return a.named("effect", joinStatements(expressions))
 }
 
 // Class renders a data-class:<name> attribute with the standard data- prefix.
@@ -183,6 +193,18 @@ func Computed(name, expression string) Attribute {
 // $ui.total.
 func (a Attributes) Computed(name, expression string) Attribute {
 	return a.Computeds(map[string]string{name: expression})
+}
+
+func joinStatements(statements []string) string {
+	if len(statements) == 0 {
+		panic("datastar: at least one expression is required")
+	}
+	for _, statement := range statements {
+		if statement == "" {
+			panic("datastar: expressions must not be empty")
+		}
+	}
+	return strings.Join(statements, "; ")
 }
 
 // named renders one attribute with this instance's prefix.

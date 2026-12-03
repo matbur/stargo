@@ -23,8 +23,8 @@ starts with an empty lobby on every run.
 
 The browser must be able to load the pinned Datastar bundle from
 `cdn.jsdelivr.net`; the page embeds its CSS, so no other request is needed.
-Datastar is loaded from the `v1.0.4` URL in `app/common/shell.go`; a branch URL
-would make the example change under you.
+Datastar is loaded through `datastar.ModuleScript()`, which pins the `v1.0.5`
+URL in the framework; a branch URL would make the example change under you.
 
 ## Test
 

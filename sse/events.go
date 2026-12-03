@@ -173,6 +173,23 @@ func (s *Stream) Navigate(url string, opts ...Option) error {
 	return s.ExecuteScript(code, opts...)
 }
 
+// ReplaceURL sets the address bar to url without a reload or a history entry.
+//
+// The target is validated and percent-encoded by the redirect package. An
+// invalid target returns an error and writes no event.
+func (s *Stream) ReplaceURL(url string, opts ...Option) error {
+	normalized, err := redirect.Normalize(url)
+	if err != nil {
+		return err
+	}
+	encoded, err := json.Marshal(normalized)
+	if err != nil {
+		return err
+	}
+	code := "history.replaceState(history.state, '', " + string(encoded) + ");"
+	return s.ExecuteScript(code, opts...)
+}
+
 // Ping writes a comment-only event that keeps intermediaries from closing an
 // idle connection.
 func (s *Stream) Ping(comment string) error {

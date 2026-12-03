@@ -54,14 +54,14 @@ func View(identity common.Identity, chatRoom Room, messages []Message, users []U
 			g.Attr("id", "room"),
 			g.Attr("class", "chat-container"),
 			signalsAttribute(identity),
-			ds.Init(liveInit(liveHref)),
+			liveInit(liveHref),
 			LiveView(chatRoom, identity.UserID, messages, users),
 		),
 	)
 }
 
-func liveInit(liveHref string) string {
-	return common.SessionInitScript() + "\n" + ds.Get(liveHref, ds.WithRetry(ds.RetryAlways))
+func liveInit(liveHref string) g.Node {
+	return ds.Init(common.SessionInitScript(), ds.WithInitStatements(ds.Get(liveHref, ds.WithRetry(ds.RetryAlways))))
 }
 
 func signalsAttribute(identity common.Identity) g.Node {

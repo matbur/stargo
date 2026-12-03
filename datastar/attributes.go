@@ -47,7 +47,8 @@ func (a Attributes) On(event, expression string, opts ...OnOption) Attribute {
 	for _, opt := range opts {
 		opt(&cfg)
 	}
-	return Attribute{name: a.prefix + "on:" + event + modifierSuffix(cfg), value: expression}
+	statements := append([]string{expression}, cfg.statements...)
+	return Attribute{name: a.prefix + "on:" + event + modifierSuffix(cfg), value: joinStatements(statements)}
 }
 
 // Attribute is one rendered HTML attribute.
@@ -129,12 +130,13 @@ type onConfig struct {
 	target         string
 	delay          time.Duration
 	hasDelay       bool
-	debounce       time.Duration
+	debounce       Timing
 	hasDebounce    bool
-	throttle       time.Duration
+	throttle       Timing
 	hasThrottle    bool
 	viewTransition bool
 	caseMode       Case
+	statements     []string
 }
 
 // WithOnce makes the listener run at most once.
@@ -185,18 +187,36 @@ func WithDelay(d time.Duration) OnOption {
 	}
 }
 
-// WithDebounce debounces the listener by d.
-func WithDebounce(d time.Duration) OnOption {
+// WithDebounce debounces the listener by d. Additional options control the
+// leading and trailing edges; the default is trailing-only.
+func WithDebounce(d time.Duration, opts ...TimingOption) OnOption {
 	return func(c *onConfig) {
-		c.debounce = d
+		c.debounce = Debounce(d, opts...)
 		c.hasDebounce = true
 	}
 }
 
-// WithThrottle throttles the listener by d.
-func WithThrottle(d time.Duration) OnOption {
+// WithDebounceTiming debounces the listener with a typed timing value.
+func WithDebounceTiming(t Timing) OnOption {
 	return func(c *onConfig) {
-		c.throttle = d
+		c.debounce = t.expect(timingDebounce, "WithDebounceTiming")
+		c.hasDebounce = true
+	}
+}
+
+// WithThrottle throttles the listener by d. Additional options control the
+// leading and trailing edges; the default is leading-only.
+func WithThrottle(d time.Duration, opts ...TimingOption) OnOption {
+	return func(c *onConfig) {
+		c.throttle = Throttle(d, opts...)
+		c.hasThrottle = true
+	}
+}
+
+// WithThrottleTiming throttles the listener with a typed timing value.
+func WithThrottleTiming(t Timing) OnOption {
+	return func(c *onConfig) {
+		c.throttle = t.expect(timingThrottle, "WithThrottleTiming")
 		c.hasThrottle = true
 	}
 }
@@ -209,6 +229,14 @@ func WithViewTransition() OnOption {
 // WithCase converts the event key to the given case on the client.
 func WithCase(caseMode Case) OnOption {
 	return func(c *onConfig) { c.caseMode = caseMode }
+}
+
+// WithOnStatements appends statements that run after the first event
+// expression, in order.
+func WithOnStatements(statements ...string) OnOption {
+	return func(c *onConfig) {
+		c.statements = append(c.statements, statements...)
+	}
 }
 
 func modifierSuffix(cfg onConfig) string {
@@ -238,10 +266,10 @@ func modifierSuffix(cfg onConfig) string {
 		modifiers = append(modifiers, "delay."+milliseconds("delay", cfg.delay))
 	}
 	if cfg.hasDebounce {
-		modifiers = append(modifiers, "debounce."+milliseconds("debounce", cfg.debounce))
+		modifiers = append(modifiers, cfg.debounce.modifier())
 	}
 	if cfg.hasThrottle {
-		modifiers = append(modifiers, "throttle."+milliseconds("throttle", cfg.throttle))
+		modifiers = append(modifiers, cfg.throttle.modifier())
 	}
 	if cfg.viewTransition {
 		modifiers = append(modifiers, "viewtransition")

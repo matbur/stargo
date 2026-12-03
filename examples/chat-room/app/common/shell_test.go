@@ -7,6 +7,7 @@ import (
 	g "maragu.dev/gomponents"
 	h "maragu.dev/gomponents/html"
 
+	ds "github.com/matbur/stargo/datastar"
 	"github.com/matbur/stargo/examples/chat-room/app/common"
 	stargotest "github.com/matbur/stargo/testing"
 )
@@ -23,7 +24,7 @@ func TestPageShell(t *testing.T) {
 		"<style>",
 		".lobby-container",
 		"<main>feature body</main>",
-		"v1.0.4",
+		ds.CDNURL,
 		`type="module"`,
 	}
 	for _, want := range checks {

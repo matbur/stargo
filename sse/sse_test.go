@@ -214,6 +214,22 @@ func TestScriptRemoveNavigatePing(t *testing.T) {
 				"data: elements <script data-effect=\"el.remove();\">setTimeout(() => window.location = \"/a%22b\");</script>\n\n",
 		},
 		{
+			name:  "replace url",
+			write: func(s *sse.Stream) error { return s.ReplaceURL("/search?page=2") },
+			want: "event: datastar-patch-elements\n" +
+				"data: mode append\n" +
+				"data: selector body\n" +
+				"data: elements <script data-effect=\"el.remove();\">history.replaceState(history.state, '', \"/search?page=2\");</script>\n\n",
+		},
+		{
+			name:  "replace url encodes spaces",
+			write: func(s *sse.Stream) error { return s.ReplaceURL("/a b") },
+			want: "event: datastar-patch-elements\n" +
+				"data: mode append\n" +
+				"data: selector body\n" +
+				"data: elements <script data-effect=\"el.remove();\">history.replaceState(history.state, '', \"/a%20b\");</script>\n\n",
+		},
+		{
 			name:  "ping",
 			write: func(s *sse.Stream) error { return s.Ping("keep") },
 			want:  ": keep\n\n",
@@ -271,6 +287,12 @@ func TestValidationWritesNothing(t *testing.T) {
 		}},
 		{"newline in navigation target", func(s *sse.Stream) error {
 			return s.Navigate("/a\nb")
+		}},
+		{"unsafe replacement target", func(s *sse.Stream) error {
+			return s.ReplaceURL("javascript:alert(1)")
+		}},
+		{"newline in replacement target", func(s *sse.Stream) error {
+			return s.ReplaceURL("/a\nb")
 		}},
 		{"newline in ping", func(s *sse.Stream) error {
 			return s.Ping("a\nb")

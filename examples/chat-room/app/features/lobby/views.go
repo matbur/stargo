@@ -48,14 +48,14 @@ func View(identity common.Identity, rooms []room.Room, onlineCounts map[string]i
 			g.Attr("id", "lobby"),
 			g.Attr("class", "lobby-container"),
 			signalsAttribute(identity),
-			ds.Init(liveInit(liveHref)),
+			liveInit(liveHref),
 			LiveView(rooms, onlineCounts),
 		),
 	)
 }
 
-func liveInit(liveHref string) string {
-	return common.SessionInitScript() + "\n" + ds.Get(liveHref, ds.WithRetry(ds.RetryAlways))
+func liveInit(liveHref string) g.Node {
+	return ds.Init(common.SessionInitScript(), ds.WithInitStatements(ds.Get(liveHref, ds.WithRetry(ds.RetryAlways))))
 }
 
 func signalsAttribute(identity common.Identity) g.Node {

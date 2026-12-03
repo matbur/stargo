@@ -395,6 +395,70 @@ h.Pre(ds.JSONSignals(ds.WithJSONSignalsTerse()))
 Map values and signal filter patterns are trusted JavaScript expressions, so
 never pass user-controlled text there.
 
+`IsDatastar` branches one handler between an SSE answer and a page or redirect.
+`ModuleScript` loads the pinned Datastar browser module, and `ReplaceURL` keeps
+the address bar in step with an SSE patch:
+
+```go
+if ds.IsDatastar(c.R) {
+	return stream.ReplaceURL("/search?page=2")
+}
+return c.HTML(page())
+
+h.Head(ds.ModuleScript())
+```
+
+The action surface adds `Query`, `Clipboard`, `Intl`, and `Fit`, the bulk
+actions `Peek`, `SetAll`, and `ToggleAll`, and URL query parameters:
+
+```go
+ds.Query("/search", ds.WithQueries(map[string]string{"page": "2"}))
+ds.Clipboard("copied")
+ds.Intl(ds.IntlDateTime, "$date", ds.WithIntlLocale("en"))
+ds.Fit("$value", 0, 100, 0, 1, ds.WithFitRound())
+ds.SetAll("false", ds.WithFilterInclude("draft"))
+ds.ToggleAll(ds.WithFilterExclude("secret"))
+```
+
+`Clipboard`, `Intl`, `Fit`, and the URL, scroll, resize, animation, and
+view-transition attributes below are Pro in the upstream Datastar SDK, so the
+free browser bundle ignores them.
+Load the Pro bundle to use those helpers; the rest work with the pinned free
+bundle.
+
+The attributes add animation frame and resize listeners, URL synchronization,
+scroll control, and single signal patches:
+
+```go
+h.Div(ds.OnRaf("draw()", ds.WithRafThrottle(100*time.Millisecond)))
+h.Div(ds.OnResize("layout()", ds.WithResizeDebounce(50*time.Millisecond)))
+h.Div(ds.QueryString(ds.WithQueryStringHistory()))
+h.Div(ds.ReplaceURL("`/page/${$page}`"))
+h.Ul(ds.ScrollIntoView(ds.WithScrollBehavior(ds.ScrollSmooth)))
+h.Div(ds.ViewTransition("$id"))
+h.Div(ds.Signal("ui.open", "$open"))
+```
+
+`Effect` takes several expressions, and `On` and `Init` append extra statements
+through options. `Debounce` and `Throttle` are typed timings with edge control:
+
+```go
+ds.Effect("el.focus()", "save()")
+ds.On("submit", "save()", ds.WithOnStatements("$open = false"), ds.WithPrevent())
+ds.Init("setup()", ds.WithInitStatements("$ready = true"))
+
+h.Input(ds.On("input", "save()",
+	ds.WithDebounce(300*time.Millisecond, ds.WithLeading(), ds.WithoutTrailing()),
+))
+```
+
+`Literal` turns a data value into a JavaScript literal for use inside an
+expression. Expressions stay trusted input; `Literal` is for data:
+
+```go
+expr := "$tags = $tags.filter(t => t !== " + ds.Literal(userInput))
+```
+
 ## Lifecycle
 
 `ListenAndServe` owns start and shutdown. On `SIGINT` or `SIGTERM` it:
@@ -554,9 +618,9 @@ returns `nil` without writing anything produces `204`.
 package. It accepts an app-relative path, a `//host/path` network-path reference
 such as a route handle's host href, and an absolute http(s) URL. A CR or LF, a
 backslash, another scheme, a bare relative path, or a missing host returns an
-error before any response starts. `sse.Navigate` uses the same rules. Call
-`redirect.Normalize` directly when a target must be checked before a helper uses
-it.
+error before any response starts. `sse.Navigate` and `sse.ReplaceURL` use the
+same rules. Call `redirect.Normalize` directly when a target must be checked
+before a helper uses it.
 
 Errors carrying a status are sent with that status:
 

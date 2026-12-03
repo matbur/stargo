@@ -681,44 +681,49 @@ work.
 
 ### 6.7 Datastar SDK parity (P1)
 
-Status: partial. The core attributes, fetch actions, map forms, event variants,
-and SSE patches exist. Several stario helpers are absent.
+Status: partial, with the helper surface implemented in `add-datastar-parity`.
+The core attributes, fetch actions, map forms, event variants, and SSE patches exist.
 
 Reference: `stario/datastar/{sse,signals,actions,attributes,tags,debug}.py`.
 
-Gap, in concrete pieces:
+Remaining gap, in concrete pieces:
 
-- SSE: no `ReplaceURL` (`history.replaceState`) counterpart; `Navigate` exists.
-- Request: no `IsDatastar` helper for the `Datastar-Request` header, so one
-  handler cannot branch cleanly between an SSE answer and a page/redirect.
-- Bootstrap: no `ModuleScript` helper for the Datastar CDN script tag.
 - Development: no `debug_inspector` overlay showing live signals.
-- Actions: no `Query`, `Clipboard`, `Intl`, or `Fit`; no `Peek`, `SetAll`, or
-  `ToggleAll`; no `queries=` argument for URL query parameters.
-- Attributes: no `OnRaf`, `OnResize`, `QueryString`, `ReplaceURL`,
-  `ScrollIntoView`, `ViewTransition`, or `Signal`; no Pro `Animate`,
-  `CustomValidity`, or `MatchMedia`.
-- Composition: `Effect`, `On`, and `Init` take one expression, not several
-  statements; `Debounce`/`Throttle` are bare durations without leading/trailing
-  control; no public `Literal` for safe values inside JavaScript expressions.
+- Pro attributes: no `Animate`, `CustomValidity`, or `MatchMedia`.
 
-Scope a change would cover:
+Implemented by `add-datastar-parity`:
 
-- The free Datastar helpers first: `ReplaceURL`, `IsDatastar`, `ModuleScript`,
-  the missing free attributes and actions, multi-statement composition, and
-  typed timing.
+- SSE: `ReplaceURL` (`history.replaceState`) next to `Navigate`.
+- Request: `IsDatastar` for the `Datastar-Request` header, so one handler can
+  branch cleanly between an SSE answer and a page or redirect.
+- Bootstrap: `ModuleScript` for the pinned Datastar CDN script tag.
+- Actions: `Query`, `Clipboard`, `Intl`, and `Fit`; `Peek`, `SetAll`, and
+  `ToggleAll`; an action option for URL query parameters.
+- Attributes: `OnRaf`, `OnResize`, `QueryString`, `ReplaceURL`,
+  `ScrollIntoView`, `ViewTransition`, and `Signal`.
+- Composition: `Effect`, `On`, and `Init` accept several statements;
+  `Debounce` and `Throttle` carry typed timing with leading and trailing
+  control; `Literal` renders data inside JavaScript expressions.
+
+`Clipboard`, `Intl`, `Fit`, and the URL, scroll, resize, animation, and
+view-transition attributes are Pro in the upstream Datastar SDK.
+The free browser bundle ignores them, so a page that uses those helpers must load the Pro bundle.
+
+Scope the remaining changes would cover:
+
 - `debug_inspector` as an opt-in component, not injected by default.
 - Pro attributes behind one separate change, only when a page actually uses the
   Pro bundle.
 - Validation and escaping rules consistent with the existing package: trusted
   JavaScript stays explicit, JSON payloads stay data.
 
-Depends on: `add-datastar-extra-attributes` (done) and the existing SSE surface.
+Depends on: `add-datastar-extra-attributes` (done), `add-datastar-parity`
+(done), and the existing SSE surface.
 
-Trigger: a live page that needs URL sync, mixed page/SSE handlers, resize or
-animation hooks, or a Datastar version whose SDK surface has moved.
+Trigger: a live page that needs the debug overlay, or a page that actually uses
+the Datastar Pro bundle.
 
-Suggested change: `add-datastar-parity`, `add-datastar-debug-inspector`, then
+Suggested change: `add-datastar-debug-inspector`, then
 `add-datastar-pro-attributes` only if needed.
 
 ### 6.8 Markup helper parity (P1)
@@ -1013,7 +1018,8 @@ The parity work above adds missing surface. It must not regress these.
    appear.
 6. `add-security-middleware`, `add-safe-redirects` — done; security boundary
    and shared target validation.
-7. `add-datastar-parity` — live-page ergonomics; split out debug and Pro.
+7. `add-datastar-parity` — done for the helper surface; live-page ergonomics,
+   with debug and Pro split out.
 8. `add-svg-catalog`, `add-markup-helpers` — first inline SVG or static page.
 9. `add-test-tracer`, `add-page-checker` — assertions and crawl coverage.
 10. `add-tty-tracer`, `add-sqlite-tracer`, `add-span-links` — local debugging.

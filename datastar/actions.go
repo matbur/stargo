@@ -2,6 +2,7 @@ package datastar
 
 import (
 	"math"
+	"net/url"
 	"sort"
 	"strconv"
 	"strings"
@@ -56,6 +57,8 @@ type actionConfig struct {
 	hasOpenWhenHidden bool
 	payload           map[string]string
 	hasPayload        bool
+	queries           map[string]string
+	hasQueries        bool
 	retry             RetryMode
 	hasRetry          bool
 	retryInterval     time.Duration
@@ -93,6 +96,11 @@ func Patch(path string, opts ...ActionOption) string {
 // Delete builds a Datastar @delete action.
 func Delete(path string, opts ...ActionOption) string {
 	return fetchAction("delete", path, opts)
+}
+
+// Query builds a Datastar @query action.
+func Query(path string, opts ...ActionOption) string {
+	return fetchAction("query", path, opts)
 }
 
 // WithContentType sets the request content type.
@@ -138,6 +146,17 @@ func WithPayload(payload map[string]string) ActionOption {
 	return func(c *actionConfig) {
 		c.payload = payload
 		c.hasPayload = true
+	}
+}
+
+// WithQueries appends URL query parameters to the action path.
+//
+// Names and values are data: they are percent-encoded and never treated as
+// JavaScript. Keys are sorted, so the rendered URL is deterministic.
+func WithQueries(queries map[string]string) ActionOption {
+	return func(c *actionConfig) {
+		c.queries = queries
+		c.hasQueries = true
 	}
 }
 
@@ -212,6 +231,7 @@ func fetchAction(verb, path string, opts []ActionOption) string {
 	}
 	cfg.validate()
 
+	path = appendQueries(path, cfg)
 	var b strings.Builder
 	b.WriteByte('@')
 	b.WriteString(verb)
@@ -340,6 +360,27 @@ func (c actionConfig) optionParts() []string {
 		parts = append(parts, "requestCancellation: "+quoteJSString(string(c.cancellation)))
 	}
 	return parts
+}
+
+func appendQueries(path string, cfg actionConfig) string {
+	if !cfg.hasQueries || len(cfg.queries) == 0 {
+		return path
+	}
+	values := make(url.Values, len(cfg.queries))
+	for key, value := range cfg.queries {
+		values.Set(key, value)
+	}
+	encoded := values.Encode()
+	if encoded == "" {
+		return path
+	}
+	separator := "?"
+	if strings.HasSuffix(path, "?") || strings.HasSuffix(path, "&") {
+		separator = ""
+	} else if strings.Contains(path, "?") {
+		separator = "&"
+	}
+	return path + separator + encoded
 }
 
 func sortedKeys[V any](m map[string]V) []string {
