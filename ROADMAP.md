@@ -1,14 +1,13 @@
 # Stargo roadmap
 
 Status: sections 1–4, 5.1–5.6, relay replay and cross-process transports (5.5),
-the durable session store (5.4), whole-response compression (6.1), streaming
-responses (6.2), the request policy (6.3), scoped middleware and custom error
-handlers (6.4), host routing and named route values (6.5), and security
-middleware and safe redirects (6.6) are implemented.
-Three optional changes remain, each waiting for
+the durable session store and user store (5.4), whole-response compression
+(6.1), streaming responses (6.2), the request policy (6.3), scoped middleware
+and custom error handlers (6.4), host routing and named route values (6.5), and
+security middleware and safe redirects (6.6) are implemented.
+Two optional changes remain, each waiting for
 its trigger:
 
-- `add-user-store` — registration, password reset, and a user store (5.4).
 - `add-relay-durable-history` — relay history that survives a restart (5.5).
 - `add-redis-relay-transport` — at-least-once external adapter (also NATS or
   Postgres variants) behind the existing transport interface (5.5).
@@ -232,8 +231,8 @@ Suggested change: `add-static-assets` (done).
 
 Status: `session` is implemented in `add-sessions`, `auth` in
 `add-auth-middleware`, `csrf` in `add-csrf-protection`, `flash` in
-`add-flash-messages`, and the durable SQL store in `add-sql-session-store`. A
-user store remains.
+`add-flash-messages`, the durable SQL store in `add-sql-session-store`, and the
+user store in `add-user-store`.
 
 Current state: `cookies` provides `Set`, `Delete`, `Read`, and `SignedCookie`
 with key rotation, prefix validation, and the standard attributes. `session`
@@ -241,14 +240,15 @@ adds a cookie-backed id, a store contract, `MemoryStore`, `SQLStore`, sliding
 and absolute expiration, rotation, destruction, and loading middleware. `auth`
 adds argon2id password hashing, constant-time verification, session-backed
 `Login`/`Logout`, and the `RequireUser` gate with a redirect or a custom
-unauthorized response. `flash` adds a bounded, JSON-backed queue of typed
-notices that survives one redirect; the auth example shows a login confirmation
-once. The chat-room example mints a display identity from query parameters and
-Datastar signals; that is not authentication.
+unauthorized response. `accounts` adds account registration, credential
+storage, authentication, and single-use password reset over a memory or SQL
+store, and returns `auth.User` for `Login`. `flash` adds a bounded, JSON-backed
+queue of typed notices that survives one redirect; the auth example shows a
+login confirmation once. The chat-room example mints a display identity from
+query parameters and Datastar signals; that is not authentication.
 
-Gap: an application still has no registration or user store. `RequireUser`,
-argon2id login, CSRF tokens, and a durable session store already cover the
-request gate and session persistence.
+Gap: none for the listed scope. Email delivery, email verification, account
+lockout, and rate limiting stay application concerns.
 
 Scope a change would cover:
 
@@ -271,19 +271,20 @@ Scope a change would cover:
 - A durable SQLite session store example. (Done in `add-sql-session-store`.)
 - A user store: registration, credential storage, and password reset, built on
   `auth` hashing and `session` persistence, with an email-verification seam only
-  if the first example needs it. Not started; see `add-user-store`.
+  if the first example needs it. (Done in `add-user-store`.)
 
 Depends on: `cookies`, which is already implemented. Sessions are the
-foundation; authentication is a separate, thinner change on top.
+foundation; authentication is a separate, thinner change on top, and the user
+store sits behind both.
 
 Trigger: a real account model, an admin area, or any multi-user example where
-the chat-room's minted identity is no longer acceptable. The user store adds a
-second trigger: accounts that must survive a restart or be created by users.
+the chat-room's minted identity is no longer acceptable. Accounts that must
+survive a restart or be created by users justified the user store.
 
 Suggested change: `add-sessions`, `add-auth-middleware`,
 `add-csrf-protection`, and `add-flash-messages` (all done), then
-`add-sql-session-store` (done) when sessions must survive a restart, then
-`add-user-store` when accounts must outlive a restart or support registration.
+`add-sql-session-store` and `add-user-store` (both done) when accounts must
+outlive a restart or support registration.
 
 ### 5.5 Replay and cross-process relay
 
@@ -1023,7 +1024,8 @@ The parity work above adds missing surface. It must not regress these.
 3. `add-datastar-extra-attributes` — done
 4. `add-testing-client` — done
 5. Optional items as needed (5.1–5.6 done)
-6. `add-user-store` — registration, password reset, and an account store (5.4)
+6. `add-user-store` — done; registration, password reset, and an account store
+   (5.4)
 7. `add-relay-durable-history` — replay that survives a restart (5.5)
 8. `add-redis-relay-transport`, `add-nats-relay-transport`,
    `add-postgres-relay-transport` — external adapters behind the transport

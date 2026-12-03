@@ -821,6 +821,61 @@ A store load failure answers 500 before the handler runs. Saves happen after
 the response, so `session.WithErrorHandler` receives a save error instead of
 changing the status.
 
+## User accounts
+
+`accounts` stores user accounts and provides registration, authentication, and
+password reset. It uses the same argon2id hashing as `auth` and returns an
+`auth.User` that goes straight into `auth.Login`:
+
+```go
+store, err := accounts.NewSQLStore(db) // db is *sql.DB
+if err != nil {
+	return err
+}
+if err := store.EnsureSchema(ctx); err != nil {
+	return err
+}
+manager, err := accounts.New(store)
+
+user, err := manager.Register(ctx, accounts.Registration{
+	Email:    "alice@example.com",
+	Name:     "Alice",
+	Password: submitted,
+})
+ok, err := manager.Authenticate(ctx, "alice@example.com", submitted)
+auth.Login(session.FromRequest(c.R), user)
+```
+
+Emails are trimmed and lowercased, and a store keeps them unique, so
+`ALICE@example.com` and `alice@example.com` are the same account.
+`accounts.ErrInvalidEmail`, `accounts.ErrWeakPassword`, and
+`accounts.ErrEmailTaken` separate registration failures. The default password
+minimum is eight bytes; `accounts.WithMinPasswordLength` changes it.
+
+Authentication returns the shared `accounts.ErrInvalidCredentials` for an
+unknown email and for a wrong password. A malformed stored hash is an error
+instead of a failed login.
+
+Password reset issues a single-use token and stores only its SHA-256 hash with
+an expiry:
+
+```go
+reset, err := manager.RequestPasswordReset(ctx, "alice@example.com")
+user, err = manager.ResetPassword(ctx, reset.Token, newPassword)
+```
+
+An unknown or invalid email returns an empty token and no error, so a caller
+cannot enumerate accounts. The default lifetime is one hour;
+`accounts.WithResetTokenTTL` changes it. The package does not send email, verify
+addresses, lock accounts, or rate-limit login attempts; those stay in the
+application or its deployment.
+
+`MemoryStore` is for tests and small processes. `SQLStore` keeps accounts in a
+`stargo_accounts` table through an existing `*sql.DB`, stores roles as JSON and
+timestamps as Unix nanoseconds, and supports the same table and dialect options
+as the session store. [`examples/auth`](examples/auth/) runs on it and shows
+registration, login, and a demo reset link.
+
 ## Authentication
 
 `auth` turns a verified login into an authenticated request. Passwords are
@@ -862,10 +917,11 @@ custom handler. A missing, malformed, or id-less stored user counts as
 unauthenticated, so the gate fails closed.
 
 Argon2id is deliberately expensive (64 MiB per verification). Rate-limit a
-public login endpoint. There is no registration, password reset, or user store
-yet. Security headers, same-origin checks, and CSRF protection are covered next.
-[`examples/auth`](examples/auth/) shows the full login, protected page, and
-logout flow.
+public login endpoint. Register, authenticate, and reset passwords with
+`accounts`, then pass the returned user to `Login`. Security headers,
+same-origin checks, and CSRF protection are covered next.
+[`examples/auth`](examples/auth/) shows the full registration, login, reset,
+protected page, and logout flow.
 
 ## Flash messages
 
@@ -1244,7 +1300,7 @@ Four runnable examples build up the framework:
 | [`examples/hello-world`](examples/hello-world/) | One route, one handler, one page, no JavaScript |
 | [`examples/hello`](examples/hello/) | The live-page model with Datastar and a relay |
 | [`examples/chat-room`](examples/chat-room/) | Lobby, per-room pages, SQLite, identity, live streams, and an HTTP relay hub for cluster mode |
-| [`examples/auth`](examples/auth/) | Password login, security headers and a same-origin gate, CSRF-protected forms, a SQLite-backed session, and a protected page |
+| [`examples/auth`](examples/auth/) | Registration, password login and reset, security headers and a same-origin gate, CSRF-protected forms, a SQLite-backed account and session store, and a protected page |
 
 ```sh
 make run-hello-world   # http://localhost:8080
@@ -1258,8 +1314,8 @@ never becomes a dependency of the framework. Their READMEs cover routes,
 persistence, and the pinned Datastar CDN requirement. `make test-examples` runs
 the hello-world tests and the full auth and chat-room gates.
 
-`examples/auth` keeps sessions in memory by default. Point `AUTH_DB` at a file
-to keep logins across restarts:
+`examples/auth` keeps accounts and sessions in memory by default. Point
+`AUTH_DB` at a file to keep both across restarts:
 
 ```sh
 AUTH_DB=auth.db make run-auth
@@ -1283,9 +1339,11 @@ and how to read the numbers.
 
 ## Not included
 
-No registration, password reset, or user store; `session`, `auth`, `csrf`, and
-`security` cover server-side sessions, a login gate, token checks, and baseline
-security headers with a same-origin gate.
+No email delivery, email verification, account lockout, or built-in rate
+limiting; `accounts` stores users and issues reset tokens, while the
+application sends the message and throttles attempts. `session`, `auth`,
+`csrf`, and `security` cover server-side sessions, a login gate, token checks,
+and baseline security headers with a same-origin gate.
 The relay ships an HTTP transport, so publishes can cross processes, but it
 still has no durable replay and no Redis, NATS, or Postgres adapter; history is
 bounded and in memory. The tracer exports NDJSON locally and OTLP/HTTP to a
