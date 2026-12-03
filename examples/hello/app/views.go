@@ -40,6 +40,9 @@ func Page(count int64, liveHref, progressHref, stylesheet string) g.Node {
 			h.P(
 				h.A(h.Href(progressHref), g.Text("Open the progressive response")),
 			),
+			h.P(
+				h.A(h.Href(Tenant.HrefNamed("tenant", "acme", "id", "1")), g.Text("Open a tenant page")),
+			),
 		),
 	))
 }

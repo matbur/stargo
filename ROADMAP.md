@@ -3,7 +3,8 @@
 Status: sections 1–4, 5.1–5.6, relay replay and cross-process transports (5.5),
 the durable session store (5.4), whole-response compression (6.1), streaming
 responses (6.2), the request policy (6.3), scoped middleware and custom error
-handlers (6.4) are implemented. Three optional changes remain, each waiting for
+handlers (6.4), and host routing and named route values (6.5) are implemented.
+Three optional changes remain, each waiting for
 its trigger:
 
 - `add-user-store` — registration, password reset, and a user store (5.4).
@@ -581,28 +582,39 @@ Suggested change: `add-scoped-middleware` and `add-custom-error-handlers`.
 
 ### 6.5 Host routing and named route values (P1)
 
-Status: not implemented. `route.New` rejects host-qualified paths, and `Href`
-substitutes placeholders positionally only. A raw `HandleFunc("host/path", ...)`
-can register something, but no route handle or URL builder follows it.
+Status: implemented in `add-host-routing` and `add-named-route-values`.
+`route.New` accepts `//host/path` targets with exact, `{name}`, and terminal
+`{name...}` host labels; exact labels are lowercased at construction.
+`Route.Host` and `Route.Target` expose the parsed pieces, `Pattern` includes the
+host, and host placeholder values arrive through `Request.PathValue`.
+`App.Handle` groups host-qualified handles by host template and dispatches an
+exact host before parameterized hosts and the hostless mux; a host miss falls
+back to hostless routes. `HrefNamed` and `URLNamed` take alternating name/value
+pairs, cover host and path placeholders, and panic on odd, unknown, duplicate,
+or missing names.
+
+Before this change: `route.New` rejected host-qualified paths, and `Href`
+substituted placeholders positionally only. A raw `HandleFunc("host/path", ...)`
+could register something, but no route handle or URL builder followed it.
 
 Reference: host segments in `stario/http/segment.py`, host routing in
 `stario/http/dispatch.py`, and keyword values in `Route.href` in
 `stario/http/route.py`. Stario supports exact hosts, parameterized host labels,
 and terminal host catch-alls, with hostless routes as fallback.
 
-Gap: multi-tenant or subdomain apps cannot declare a host route through the
-public API, cannot build a link for one, and cannot name route values. A
+Gap: multi-tenant or subdomain apps could not declare a host route through the
+public API, could not build a link for one, and could not name route values. A
 positional `Href` becomes fragile as soon as a route has two placeholders.
 
-Scope a change would cover:
+Scope covered:
 
 - Host patterns in `route.New`: exact, `{name}`, and terminal `{name...}`, with
   lowercasing for exact labels and validation rules.
 - Host-aware registration and dispatch with a documented fallback to hostless
   routes and precedence between exact, parameterized, and catch-all hosts.
-- `Href` values by placeholder name, retaining the positional form for
-  compatibility, plus duplicate and missing-value errors.
-- Query and fragment behavior that keeps the existing `URL` builder.
+- `Href` values by placeholder name through `HrefNamed` and `URLNamed`,
+  retaining the positional form, plus duplicate and missing-value errors.
+- Query and fragment behavior through the existing `URL` builder.
 - Tests for host precedence, parameter extraction, catch-all hosts, named
   values, and links that round-trip into dispatch.
 
@@ -612,7 +624,7 @@ Depends on: 6.4 if scoped middleware must apply to host trees; otherwise only
 Trigger: a real tenant or subdomain feature, or a route with enough placeholders
 that positional links cause mistakes.
 
-Suggested change: `add-host-routing` and `add-named-route-values`.
+Suggested change: `add-host-routing` and `add-named-route-values` (done).
 
 ### 6.6 Security middleware and safe redirects (P0)
 

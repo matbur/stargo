@@ -3,6 +3,7 @@ package stargo
 import (
 	"bytes"
 	"context"
+	"net"
 	"net/http"
 	"sort"
 	"strings"
@@ -27,6 +28,17 @@ type MethodNotAllowedHandler func(*Ctx, []string) error
 type middlewareScope struct {
 	pattern    string
 	middleware []Middleware
+}
+
+// hostRouteGroup holds the routes registered for one host template. Its own mux
+// matches only the path part, so the standard library keeps path precedence,
+// method handling, wildcards, redirects, and path values.
+type hostRouteGroup struct {
+	host       string
+	matcher    route.Route
+	mux        *http.ServeMux
+	precedence int
+	params     bool
 }
 
 // Option configures an App.
@@ -55,6 +67,8 @@ func WithName(name string) Option {
 type RouteInfo struct {
 	// Method is the HTTP method, or empty when the route matches every method.
 	Method string
+	// Host is the host template, or empty for a hostless route.
+	Host string
 	// Pattern is the path pattern, without the method prefix.
 	Pattern string
 }
@@ -66,6 +80,8 @@ type App struct {
 	methodNotAllowed *http.ServeMux
 	middleware       []Middleware
 	scopes           []middlewareScope
+	hosts            map[string]*hostRouteGroup
+	hostParams       []*hostRouteGroup
 	tracer           *trace.Tracer
 	tracerSet        bool
 	name             string
@@ -91,6 +107,7 @@ func New(opts ...Option) *App {
 		mux:              http.NewServeMux(),
 		notFound:         http.NewServeMux(),
 		methodNotAllowed: http.NewServeMux(),
+		hosts:            make(map[string]*hostRouteGroup),
 		rootCtx:          rootCtx,
 		cancel:           cancel,
 		policy:           DefaultRequestPolicy(),
@@ -108,8 +125,12 @@ func New(opts ...Option) *App {
 // both for dispatch and as the request span name. Middleware runs inside every
 // matching scope and before the handler, in registration order.
 func (a *App) Handle(routeHandle route.Route, handler Handler, middleware ...Middleware) {
-	a.mux.Handle(routeHandle.Pattern(), a.routeHandler(routeHandle.Pattern(), handler, middleware))
-	a.addRoute(routeHandle.Method(), routeHandle.Path())
+	if routeHandle.Host() == "" {
+		a.mux.Handle(routeHandle.Pattern(), a.routeHandler(routeHandle.Pattern(), handler, middleware))
+	} else {
+		a.handleHost(routeHandle, handler, middleware)
+	}
+	a.addRoute(routeHandle.Method(), routeHandle.Host(), routeHandle.Path())
 }
 
 // HandleFunc registers a handler for a raw net/http pattern. Use Handle with a
@@ -117,7 +138,7 @@ func (a *App) Handle(routeHandle route.Route, handler Handler, middleware ...Mid
 // inside every matching scope and before the handler, in registration order.
 func (a *App) HandleFunc(pattern string, handler Handler, middleware ...Middleware) {
 	a.mux.Handle(pattern, a.routeHandler(pattern, handler, middleware))
-	a.addRoute("", pattern)
+	a.addRoute("", "", pattern)
 }
 
 // HandleHTTP registers a standard http.Handler for a raw net/http pattern.
@@ -130,7 +151,7 @@ func (a *App) HandleHTTP(pattern string, handler http.Handler, middleware ...Mid
 		panic("stargo: handler is nil")
 	}
 	a.mux.Handle(pattern, a.routeHandlerHTTP(pattern, handler, middleware))
-	a.addRoute("", pattern)
+	a.addRoute("", "", pattern)
 }
 
 // Routes returns the registered route patterns in registration order.
@@ -145,10 +166,46 @@ func (a *App) Routes() []RouteInfo {
 	return routes
 }
 
-func (a *App) addRoute(method, pattern string) {
+func (a *App) addRoute(method, host, pattern string) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	a.routes = append(a.routes, RouteInfo{Method: method, Pattern: pattern})
+	a.routes = append(a.routes, RouteInfo{Method: method, Host: host, Pattern: pattern})
+}
+
+// handleHost registers one host-qualified route in the group for its canonical
+// host template. Groups are tried by precedence at dispatch time.
+func (a *App) handleHost(routeHandle route.Route, handler Handler, middleware []Middleware) {
+	host := routeHandle.Host()
+
+	a.mu.Lock()
+	group := a.hosts[host]
+	if group == nil {
+		group = &hostRouteGroup{
+			host:       host,
+			matcher:    routeHandle,
+			mux:        http.NewServeMux(),
+			precedence: routeHandle.HostPrecedence(),
+			params:     strings.Contains(host, "{"),
+		}
+		a.hosts[host] = group
+		if group.params {
+			a.hostParams = append(a.hostParams, group)
+			sort.SliceStable(a.hostParams, func(i, j int) bool {
+				return a.hostParams[i].precedence > a.hostParams[j].precedence
+			})
+		}
+	}
+	a.mu.Unlock()
+
+	group.mux.Handle(hostMuxPattern(routeHandle), a.routeHandler(routeHandle.Pattern(), handler, middleware))
+}
+
+// hostMuxPattern is the path-only pattern registered in a host group's mux.
+func hostMuxPattern(routeHandle route.Route) string {
+	if method := routeHandle.Method(); method != "" {
+		return method + " " + routeHandle.Path()
+	}
+	return routeHandle.Path()
 }
 
 // Use appends global middleware. The first registered middleware is the
@@ -267,11 +324,63 @@ func (a *App) buildChain() http.Handler {
 // dispatch sends a matched request through the mux so path values and
 // Request.Pattern are populated, and answers an unmatched request itself.
 func (a *App) dispatch(w http.ResponseWriter, r *http.Request) {
+	if a.serveHostRoute(w, r) {
+		return
+	}
 	if _, pattern := a.mux.Handler(r); pattern != "" {
 		a.mux.ServeHTTP(w, r)
 		return
 	}
 	a.serveUnmatched(w, r)
+}
+
+// serveHostRoute tries an exact host group first, then parameterized groups in
+// precedence order. It reports whether a host-qualified route served the
+// request; a miss falls through to the hostless mux.
+func (a *App) serveHostRoute(w http.ResponseWriter, r *http.Request) bool {
+	host := requestHost(r.Host)
+	if host == "" {
+		return false
+	}
+
+	a.mu.Lock()
+	exact := a.hosts[host]
+	params := append([]*hostRouteGroup(nil), a.hostParams...)
+	a.mu.Unlock()
+
+	if exact != nil && !exact.params {
+		if _, pattern := exact.mux.Handler(r); pattern != "" {
+			exact.mux.ServeHTTP(w, r)
+			return true
+		}
+	}
+
+	for _, group := range params {
+		values, ok := group.matcher.HostMatches(host)
+		if !ok {
+			continue
+		}
+		if _, pattern := group.mux.Handler(r); pattern != "" {
+			for name, value := range values {
+				r.SetPathValue(name, value)
+			}
+			group.mux.ServeHTTP(w, r)
+			return true
+		}
+	}
+	return false
+}
+
+// requestHost returns the request host without its port, lowercased and without
+// a trailing root dot.
+func requestHost(hostport string) string {
+	host := hostport
+	if parsed, _, err := net.SplitHostPort(hostport); err == nil {
+		host = parsed
+	} else if strings.HasPrefix(host, "[") && strings.HasSuffix(host, "]") {
+		host = host[1 : len(host)-1]
+	}
+	return strings.TrimSuffix(strings.ToLower(host), ".")
 }
 
 func (a *App) routeHandler(pattern string, handler Handler, middleware []Middleware) http.Handler {

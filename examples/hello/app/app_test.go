@@ -33,7 +33,14 @@ func TestPageRendersAndLinksResolve(t *testing.T) {
 
 	body := response.Text()
 	registered := []route.Route{app.Home, app.Live, app.Progress, app.Command}
+	tenantHref := app.Tenant.HrefNamed("tenant", "acme", "id", "1")
+	if !strings.Contains(body, tenantHref) {
+		t.Fatalf("page does not link to the tenant route %q: %q", tenantHref, body)
+	}
 	resolves := func(href string) bool {
+		if href == tenantHref {
+			return true
+		}
 		for _, handle := range registered {
 			if href == handle.Href() {
 				return true
@@ -53,6 +60,25 @@ func TestPageRendersAndLinksResolve(t *testing.T) {
 	}
 	if !resolves(app.Live.Href()) {
 		t.Fatal("live route does not build its own href")
+	}
+}
+
+func TestTenantHostRoute(t *testing.T) {
+	t.Parallel()
+
+	application := app.New(stargo.WithTracer(nil))
+	t.Cleanup(func() { _ = application.Close() })
+
+	request := httptest.NewRequest(http.MethodGet, "/tenant/1", nil)
+	request.Host = "acme.example.test"
+	recorder := httptest.NewRecorder()
+	application.ServeHTTP(recorder, request)
+
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", recorder.Code)
+	}
+	if got := recorder.Body.String(); got != "tenant acme, room 1" {
+		t.Fatalf("body = %q, want tenant acme, room 1", got)
 	}
 }
 

@@ -221,20 +221,48 @@ The chat-room example runs in cluster mode with `CHAT_HUB=1` on the hub and
 
 ## Route handles and links
 
-`Href` substitutes path values in placeholder order and percent-encodes each
-value, so a value cannot add a path segment or query:
+A handle may be hostless or host-qualified. A target that starts with `//` is a
+host template; the rest is the path:
 
 ```go
-var ROOM = route.Get("/rooms/{id}")
-
-ROOM.Href("42")                          // /rooms/42
-ROOM.Href("a/b")                         // /rooms/a%2Fb
-ROOM.URL("42").Query(q).Fragment("top")  // /rooms/42?...?...#top
+var ROOM  = route.Get("/rooms/{id}")
+var TENANT = route.Get("//{tenant}.example.com/rooms/{id}")
 ```
+
+Host templates contain exact labels, `{name}` labels, and one terminal
+`{name...}` label. Exact labels are lowercased. A catch-all label is the first
+label and consumes the remaining subdomain prefix:
+
+```go
+var APP  = route.Get("//api.example.com/health")
+var SITE = route.Get("//{sub...}.example.com/")
+```
+
+`Href` substitutes values in placeholder order, host placeholders first and then
+path placeholders, and percent-encodes each value so it cannot add a host label
+or path segment:
+
+```go
+ROOM.Href("42")                       // /rooms/42
+ROOM.Href("a/b")                      // /rooms/a%2Fb
+TENANT.Href("acme", "42")             // //acme.example.com/rooms/42
+TENANT.HrefNamed("id", "42", "tenant", "acme") // //acme.example.com/rooms/42
+ROOM.URL("42").Query(q).Fragment("top") // /rooms/42?...?...#top
+```
+
+`HrefNamed` and `URLNamed` take alternating names and values. They panic on an
+odd argument count, an unknown name, a duplicate name, or a missing value.
+Positional `Href` and `URL` keep working unchanged.
 
 `Href` panics when the value count is wrong or when a static route receives
 values. Those are programmer errors; the request panic recovery turns them into
 `500` and a `panic` span event instead of a process exit.
+
+At dispatch, an exact host wins over a parameterized host, and a parameterized
+host wins over a catch-all host. A host-qualified route that matches the path
+wins over a hostless route for the same path. When no host-qualified route
+matches the path, a matching hostless route still serves the request. Host and
+path placeholder values are available through `c.R.PathValue`.
 
 ## Datastar attributes and actions
 

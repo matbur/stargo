@@ -26,6 +26,7 @@ var (
 	Live     = route.Get("/live")
 	Progress = route.Get("/progress")
 	Command  = route.Post("/command")
+	Tenant   = route.Get("//{tenant}.example.test/tenant/{id}")
 )
 
 // Subject is the relay subject carrying counter values.
@@ -64,6 +65,7 @@ func New(opts ...stargo.Option) *stargo.App {
 	app.Handle(Live, live(hub, &count))
 	app.Handle(Progress, progress)
 	app.Handle(Command, command(hub, &count), noStore)
+	app.Handle(Tenant, tenant)
 
 	// Streamed responses must not be cached. The scope covers every route under
 	// /progress, while noStore on the command route shows a per-route
@@ -161,6 +163,12 @@ func progress(c *stargo.Ctx) error {
 		}
 	}
 	return writer.Close()
+}
+
+// tenant answers a host-qualified route. The tenant and room values come from
+// the host and path placeholders declared on the Tenant handle.
+func tenant(c *stargo.Ctx) error {
+	return c.Text("tenant " + c.R.PathValue("tenant") + ", room " + c.R.PathValue("id"))
 }
 
 func command(hub *relay.Relay[int64], count *atomic.Int64) stargo.Handler {
