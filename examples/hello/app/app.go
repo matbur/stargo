@@ -63,7 +63,12 @@ func New(opts ...stargo.Option) *stargo.App {
 	})
 	app.Handle(Live, live(hub, &count))
 	app.Handle(Progress, progress)
-	app.Handle(Command, command(hub, &count))
+	app.Handle(Command, command(hub, &count), noStore)
+
+	// Streamed responses must not be cached. The scope covers every route under
+	// /progress, while noStore on the command route shows a per-route
+	// middleware.
+	app.UseAt("/progress", noStore)
 
 	// Compress whole responses. This page is small, so the example lowers the
 	// minimum size; a real application keeps the default. Compression is
@@ -142,7 +147,6 @@ func live(hub *relay.Relay[int64], count *atomic.Int64) stargo.Handler {
 func progress(c *stargo.Ctx) error {
 	writer := c.StreamWriter()
 	writer.Header().Set("Content-Type", "text/plain; charset=utf-8")
-	writer.Header().Set("Cache-Control", "no-store")
 	for _, line := range []string{"starting\n", "loading assets\n", "ready\n"} {
 		if _, err := io.WriteString(writer, line); err != nil {
 			return nil // the client is already gone
@@ -171,4 +175,13 @@ func command(hub *relay.Relay[int64], count *atomic.Int64) stargo.Handler {
 		hub.Publish(Subject, value)
 		return c.NoContent()
 	}
+}
+
+// noStore marks a response as uncacheable. It is used as scoped middleware for
+// the progressive route and as route middleware for the command.
+func noStore(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		next.ServeHTTP(w, r)
+	})
 }

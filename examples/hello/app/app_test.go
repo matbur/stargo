@@ -94,6 +94,9 @@ func TestProgressStreamsChunks(t *testing.T) {
 	if response.StatusCode != http.StatusOK {
 		t.Fatalf("status = %d, want 200", response.StatusCode)
 	}
+	if got := response.Header.Get("Cache-Control"); got != "no-store" {
+		t.Fatalf("Cache-Control = %q, want no-store", got)
+	}
 
 	reader := bufio.NewReader(response.Body)
 	start := time.Now()
@@ -160,7 +163,7 @@ func TestLiveStreamReceivesPublishedPatch(t *testing.T) {
 		http.MethodPost,
 		app.Command.Href(),
 		stargotest.WithBody("application/json", []byte(`{}`)),
-	)).AssertStatus(http.StatusNoContent)
+	)).AssertStatus(http.StatusNoContent).AssertHeader("Cache-Control", "no-store")
 
 	updated, ok := stream.NextPatch()
 	if !ok {

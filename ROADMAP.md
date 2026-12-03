@@ -2,8 +2,9 @@
 
 Status: sections 1–4, 5.1–5.6, relay replay and cross-process transports (5.5),
 the durable session store (5.4), whole-response compression (6.1), streaming
-responses (6.2), and the request policy (6.3) are implemented. Three optional
-changes remain, each waiting for its trigger:
+responses (6.2), the request policy (6.3), scoped middleware and custom error
+handlers (6.4) are implemented. Three optional changes remain, each waiting for
+its trigger:
 
 - `add-user-store` — registration, password reset, and a user store (5.4).
 - `add-relay-durable-history` — relay history that survives a restart (5.5).
@@ -535,8 +536,19 @@ Suggested change: `add-request-policy` (done).
 
 ### 6.4 Scoped middleware and custom router answers (P0)
 
-Status: not implemented. `App.Use` is global, `App.Handle` takes no middleware,
-and `net/http` supplies the default `404` and `405` answers.
+Status: implemented in `add-scoped-middleware` and
+`add-custom-error-handlers`. `App.UseAt(pattern, middleware...)` applies
+middleware to a path prefix in longest-prefix order, inside global middleware
+and outside route middleware. `App.Handle`, `App.HandleFunc`, and
+`App.HandleHTTP` accept per-route middleware after the handler. `App.NotFound`
+and `App.MethodNotAllowed` render custom `404` and `405` answers from the most
+specific registered path pattern, a `405` handler receives the allowed methods,
+and the `Allow` header is preserved by default. `HTMLStatus`, `JSONStatus`, and
+`TextStatus` send a body with an explicit status, and a custom error handler
+that writes no body still answers with the matched error status.
+
+Before this change: `App.Use` was global, `App.Handle` took no middleware, and
+`net/http` supplied the default `404` and `405` answers.
 
 Reference: `Router.use(pattern, *middleware)`, `Router.not_found`,
 `Router.method_not_allowed`, and per-endpoint `middleware=` in
@@ -968,7 +980,8 @@ The parity work above adds missing surface. It must not regress these.
 2. `add-request-policy` — done; one bound for every body reader, closes 6.3.
 3. `add-streaming-responses` — done; enables progressive HTML and compressed
    chunks.
-4. `add-scoped-middleware`, `add-custom-error-handlers` — route-level control.
+4. `add-scoped-middleware`, `add-custom-error-handlers` — done; route-level
+   control.
 5. `add-host-routing`, `add-named-route-values` — when tenants or subdomains
    appear.
 6. `add-security-middleware`, `add-safe-redirects` — security boundary first.

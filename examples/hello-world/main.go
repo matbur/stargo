@@ -5,15 +5,13 @@ package main
 import (
 	"log"
 	"net/http"
+	"strings"
 
 	g "maragu.dev/gomponents"
 	h "maragu.dev/gomponents/html"
 
 	"github.com/matbur/stargo"
-	"github.com/matbur/stargo/route"
 )
-
-var home = route.Get("/")
 
 func page() g.Node {
 	return h.Doctype(h.HTML(
@@ -40,15 +38,38 @@ func page() g.Node {
 
 func newApp(opts ...stargo.Option) *stargo.App {
 	app := stargo.New(opts...)
-	app.Handle(home, func(c *stargo.Ctx) error {
-		// "/" is a subtree pattern in net/http; keep the example to one exact
-		// page instead of serving it for every unknown path.
-		if c.R.URL.Path != "/" {
-			return stargo.NewHTTPError(http.StatusNotFound, "")
-		}
+	app.HandleFunc("GET /{$}", func(c *stargo.Ctx) error {
 		return c.HTML(page())
 	})
+	app.NotFound("/", func(c *stargo.Ctx) error {
+		return c.HTMLStatus(http.StatusNotFound, errorPage(
+			"Page not found",
+			"The page you asked for does not exist.",
+		))
+	})
+	app.MethodNotAllowed("/", func(c *stargo.Ctx, allowed []string) error {
+		return c.HTMLStatus(http.StatusMethodNotAllowed, errorPage(
+			"Method not allowed",
+			"Allowed methods: "+strings.Join(allowed, ", ")+".",
+		))
+	})
 	return app
+}
+
+// errorPage is the branded page for requests the router cannot answer.
+func errorPage(title, message string) g.Node {
+	return h.Doctype(h.HTML(
+		g.Attr("lang", "en"),
+		h.Head(
+			h.Meta(h.Charset("UTF-8")),
+			h.TitleEl(g.Text(title)),
+		),
+		h.Body(
+			h.H1(g.Text(title)),
+			h.P(g.Text(message)),
+			h.P(h.A(h.Href("/"), g.Text("Go home"))),
+		),
+	))
 }
 
 func main() {

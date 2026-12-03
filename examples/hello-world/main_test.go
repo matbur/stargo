@@ -48,5 +48,16 @@ func TestPageHasNoClientBehavior(t *testing.T) {
 func TestLiveEndpointIsMissing(t *testing.T) {
 	t.Parallel()
 
-	serve(t, http.MethodGet, "/live").AssertStatus(http.StatusNotFound)
+	serve(t, http.MethodGet, "/live").
+		AssertStatus(http.StatusNotFound).
+		AssertContains("<h1>Page not found</h1>", "The page you asked for does not exist.")
+}
+
+func TestMethodNotAllowedPage(t *testing.T) {
+	t.Parallel()
+
+	serve(t, http.MethodPost, "/").
+		AssertStatus(http.StatusMethodNotAllowed).
+		AssertHeader("Allow", "GET, HEAD").
+		AssertContains("<h1>Method not allowed</h1>", "Allowed methods: GET, HEAD.")
 }

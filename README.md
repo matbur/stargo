@@ -485,6 +485,48 @@ Any other error becomes `500` with a generic body, while the real message is
 kept in the request span. If the response already started, the connection is
 aborted instead of appending an error body.
 
+## Middleware
+
+`app.Use` registers global middleware. `app.UseAt` scopes middleware to a path
+prefix, and a route can take its own middleware after the handler:
+
+```go
+app.Use(stargo.Compress())
+app.UseAt("/api", requireToken, rateLimit)
+app.Handle(admin, adminPage, requireAdmin)
+```
+
+Global middleware is outermost. Scoped middleware follows the request path,
+from the shortest matching prefix to the longest, so `/api` runs before
+`/api/admin`. Route middleware runs last, before the handler. Prefixes match on
+a path boundary: `/api` covers `/api` and `/api/rooms` but not `/apix`.
+Register middleware before serving requests.
+
+## Custom error pages
+
+`app.NotFound` and `app.MethodNotAllowed` replace the built-in answers for
+unknown paths and method mismatches. Patterns use the same path syntax as
+routes, including placeholders and catch-alls; the most specific pattern wins.
+A `405` handler also receives the allowed methods:
+
+```go
+app.NotFound("/", func(c *stargo.Ctx) error {
+	return c.HTMLStatus(http.StatusNotFound, errorPage("Not found"))
+})
+
+app.MethodNotAllowed("/", func(c *stargo.Ctx, allowed []string) error {
+	return c.HTMLStatus(http.StatusMethodNotAllowed, errorPage(
+		"Method not allowed: " + strings.Join(allowed, ", "),
+	))
+})
+```
+
+`HTMLStatus`, `JSONStatus`, and `TextStatus` send a body with an explicit
+status. A custom error handler that writes nothing still answers `404` or
+`405`, and the `Allow` header from the router stays on a `405` response unless
+the handler replaces it. Without a matching custom handler the built-in answer
+is sent unchanged.
+
 ## Streaming responses
 
 `Ctx.StreamWriter` sends a response in chunks instead of buffering the whole

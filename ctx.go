@@ -40,33 +40,50 @@ type Ctx struct {
 	status     int
 	stream     *sse.Stream
 
+	defaultStatus int
+
 	bodyMu   sync.Mutex
 	bodyRead bool
 }
 
-// HTML sends HTML. The value may be a context renderer, a writer renderer, a
-// string, or a byte slice. Strings and bytes are trusted HTML and are not
-// escaped.
+// HTML sends HTML with status 200. The value may be a context renderer, a
+// writer renderer, a string, or a byte slice. Strings and bytes are trusted HTML
+// and are not escaped.
 func (c *Ctx) HTML(value any) error {
+	return c.HTMLStatus(http.StatusOK, value)
+}
+
+// HTMLStatus sends HTML with an explicit status.
+func (c *Ctx) HTMLStatus(status int, value any) error {
 	body, err := render.HTML(c.R.Context(), value)
 	if err != nil {
 		return err
 	}
-	return c.respond(http.StatusOK, "text/html; charset=utf-8", body)
+	return c.respond(status, "text/html; charset=utf-8", body)
 }
 
-// JSON sends a JSON value.
+// JSON sends a JSON value with status 200.
 func (c *Ctx) JSON(value any) error {
+	return c.JSONStatus(http.StatusOK, value)
+}
+
+// JSONStatus sends a JSON value with an explicit status.
+func (c *Ctx) JSONStatus(status int, value any) error {
 	body, err := json.Marshal(value)
 	if err != nil {
 		return err
 	}
-	return c.respond(http.StatusOK, "application/json", body)
+	return c.respond(status, "application/json", body)
 }
 
-// Text sends plain text.
+// Text sends plain text with status 200.
 func (c *Ctx) Text(text string) error {
-	return c.respond(http.StatusOK, "text/plain; charset=utf-8", []byte(text))
+	return c.TextStatus(http.StatusOK, text)
+}
+
+// TextStatus sends plain text with an explicit status.
+func (c *Ctx) TextStatus(status int, text string) error {
+	return c.respond(status, "text/plain; charset=utf-8", []byte(text))
 }
 
 // NoContent sends 204 with no body.
@@ -169,6 +186,7 @@ func (c *Ctx) finish() {
 	status := c.status
 	aborted := c.aborted
 	clientGone := c.clientGone
+	defaultStatus := c.defaultStatus
 	c.mu.Unlock()
 
 	if stream != nil {
@@ -193,8 +211,13 @@ func (c *Ctx) finish() {
 	}
 
 	if !started {
-		_ = c.NoContent()
-		status = http.StatusNoContent
+		if defaultStatus != 0 {
+			_ = c.respond(defaultStatus, "", nil)
+			status = defaultStatus
+		} else {
+			_ = c.NoContent()
+			status = http.StatusNoContent
+		}
 	}
 	if status == 0 {
 		status = http.StatusOK

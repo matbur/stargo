@@ -209,3 +209,82 @@ the HTTP method when the registration named one, in registration order.
 #### Scenario: Snapshot isolation
 - **WHEN** the caller modifies the returned slice
 - **THEN** the application's own registrations are unchanged
+
+### Requirement: Scoped middleware
+The application SHALL allow middleware to be registered for a path prefix and SHALL apply every matching scope to a request in longest-prefix order, inside global middleware and outside route middleware.
+
+#### Scenario: Nested scopes
+- **WHEN** middleware is registered for `/api` and for `/api/admin`, and a request reaches `/api/admin/users`
+- **THEN** the `/api` middleware runs first, then the `/api/admin` middleware, then the handler
+
+#### Scenario: Global middleware is outer
+- **WHEN** global and scoped middleware are both registered for a matching request
+- **THEN** global middleware runs before every scoped middleware
+
+#### Scenario: Prefix boundary
+- **WHEN** middleware is registered for `/api` and a request reaches `/apix`
+- **THEN** the `/api` middleware does not run
+
+#### Scenario: Same prefix order
+- **WHEN** two middleware are registered for the same prefix
+- **THEN** they run in registration order with the first registered outermost
+
+### Requirement: Route middleware
+Route registration SHALL accept middleware that runs after every matching scope and before the handler.
+
+#### Scenario: Route middleware runs
+- **WHEN** a route is registered with middleware and a request matches it
+- **THEN** the route middleware runs before the handler
+
+#### Scenario: Route middleware rejects
+- **WHEN** route middleware writes a response and does not call the next handler
+- **THEN** the handler does not run and the middleware response is sent
+
+#### Scenario: Existing registration remains valid
+- **WHEN** a route is registered without middleware
+- **THEN** the handler runs with only global and scoped middleware applied
+
+### Requirement: Custom not-found responses
+The application SHALL allow a handler to answer unmatched paths for a path pattern, choosing the most specific registered pattern and falling back to the built-in `404 Not Found` when none matches.
+
+#### Scenario: Application-wide not found
+- **WHEN** a not-found handler is registered for `/` and a request reaches an unknown path
+- **THEN** the handler runs and determines the `404` response body
+
+#### Scenario: Scoped not found
+- **WHEN** not-found handlers are registered for `/` and `/api/` and a request reaches `/api/missing`
+- **THEN** the `/api/` handler runs instead of the `/` handler
+
+#### Scenario: Placeholder not found
+- **WHEN** a not-found handler is registered for `/rooms/{id}` and a request reaches `/rooms/42`
+- **THEN** the handler runs with the `id` path value available to it
+
+#### Scenario: No custom handler
+- **WHEN** no not-found handler matches the request path
+- **THEN** the client receives the built-in `404` response
+
+### Requirement: Custom method-not-allowed responses
+The application SHALL allow a handler to answer a method mismatch for a path pattern, provide the allowed methods to that handler, preserve the `Allow` header by default, and fall back to the built-in `405 Method Not Allowed` answer when no handler matches.
+
+#### Scenario: Custom method answer
+- **WHEN** only `GET /rooms/{id}` is registered, a method-not-allowed handler is registered for `/rooms/`, and a `POST` request reaches `/rooms/42`
+- **THEN** the handler runs with `GET` and `HEAD` in its allowed methods and determines the `405` body
+
+#### Scenario: Allow header preserved
+- **WHEN** a custom method-not-allowed handler does not set `Allow`
+- **THEN** the response still carries the allowed methods computed by the router
+
+#### Scenario: No custom handler
+- **WHEN** no method-not-allowed handler matches the request path
+- **THEN** the client receives the built-in `405` response with its `Allow` header
+
+### Requirement: Status-aware responses
+The request context SHALL provide HTML, JSON, and text helpers that accept an explicit status so an error handler can send a body with `404`, `405`, or another intended status.
+
+#### Scenario: HTML error page
+- **WHEN** a handler sends HTML with status `404`
+- **THEN** the response has status `404`, an HTML content type, and the rendered body
+
+#### Scenario: Matched error span
+- **WHEN** a custom error handler answers a request
+- **THEN** the request span records the final status and the `unmatched` name
